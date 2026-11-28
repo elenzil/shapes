@@ -3,7 +3,8 @@ set -euo pipefail
 
 NAME="luminary"
 IMAGE_VERSION=120
-CONFIG_VERSION="02"
+CONFIG_VERSION="03"
+CONFIG_COMMENT="for blue glass reflective image"
 
 INTERMEDIATE_DIR="intermediates"
 OUT_DIR="out"
@@ -15,26 +16,40 @@ mkdir -p "$INTERMEDIATE_DIR" "$OUT_DIR"
 IMAGE_HEIGHT=1000           # pixels
 BLUR_RADIUS=1.2             # pixels
 
-# Thickness of the base of the relief print. doesn't affect relief.
+
+# RISE and FRAME_ABOVE_RELIEF
+# are the two key parameters for image tone.
+# F_A_R is minimum thickness of the final porcelain,
+# and RISE is the maximum variation of final porcelain thickness.
+
+# Thickness of the base of the relief print.
+# Doesn't affect relief.
 # You might want this thicker than seemingly necessary
 # to increase the space for the clay slicer to pass over.
-BASE=3.0                    # mm
+BASE=4.0                    # mm
 
 # maximum variation in relief altitude.
-RISE=2.5                    # mm
+RISE=1.5                    # mm
+
+# minimum thickness of the porcelain.
+FRAME_ABOVE_RELIEF=3.0      # mm
 
 # specific for this project
 SIZE_SQUARE=75              # mm
 SIZE_WIDE=115               # mm
 
-# minimum thickness of the porcelain.
-FRAME_ABOVE_RELIEF=2.25     # mm
 
 # width of the frame wall
 FRAME_LATERAL_THICKNESS=2.5 # mm
 
 # lateral margin between relief and wall
-FRAME_LATERAL_PADDING=2     # mm
+FRAME_LATERAL_PADDING=4     # mm
+
+# Height of lowest points in the relief
+# above the lateral padding.
+# Zero for transmission prints.
+PADDING_EXTRA_HEIGHT=4.0    # mm
+
 
 # these can be anything
 STL_FRAME_WIDE="${INTERMEDIATE_DIR}/frame_wide.stl"
@@ -48,21 +63,21 @@ IMAGES+=("src_frnt")
 SIZES+=($SIZE_WIDE)
 FRAMES+=($STL_FRAME_WIDE)
 
-IMAGES+=("src_left")
-SIZES+=($SIZE_SQUARE)
-FRAMES+=($STL_FRAME_SQUARE)
+# IMAGES+=("src_left")
+# SIZES+=($SIZE_SQUARE)
+# FRAMES+=($STL_FRAME_SQUARE)
 
-IMAGES+=("src_rght")
-SIZES+=($SIZE_SQUARE)
-FRAMES+=($STL_FRAME_SQUARE)
+# IMAGES+=("src_rght")
+# SIZES+=($SIZE_SQUARE)
+# FRAMES+=($STL_FRAME_SQUARE)
 
-IMAGES+=("src_back")
-SIZES+=($SIZE_WIDE)
-FRAMES+=($STL_FRAME_WIDE)
+# IMAGES+=("src_back")
+# SIZES+=($SIZE_WIDE)
+# FRAMES+=($STL_FRAME_WIDE)
 
-IMAGES+=("src_top3")
-SIZES+=($SIZE_WIDE)
-FRAMES+=($STL_FRAME_WIDE)
+# IMAGES+=("src_top3")
+# SIZES+=($SIZE_WIDE)
+# FRAMES+=($STL_FRAME_WIDE)
 
 
 make_frame() {
@@ -74,10 +89,12 @@ make_frame() {
     local FRAME_RELIEF_PEAK="$6"
     local FRAME_BASE_Z="$7"
     local STL_FRAME="$8"
+    local _FRAME_ABOVE_RELIEF_EXTRA="$9"
+
 
     # derived parameters
     local FRAME_LATERAL_TOTALPAD=$(( (_FRAME_LATERAL_PADDING + _FRAME_LATERAL_THICKNESS) * 2 ))
-    local FRAME_OUTER_HEIGHT=$((FRAME_RELIEF_PEAK + _FRAME_ABOVE_RELIEF))
+    local FRAME_OUTER_HEIGHT=$((FRAME_RELIEF_PEAK + _FRAME_ABOVE_RELIEF + _FRAME_ABOVE_RELIEF_EXTRA))
     local FRAME_OUTER_WIDTH=$((FRAME_WIDTH + FRAME_LATERAL_TOTALPAD))
     local FRAME_OUTER_DEPTH=$((FRAME_DEPTH + FRAME_LATERAL_TOTALPAD))
     local FRAME_CAVITY_HEIGHT=$FRAME_OUTER_HEIGHT
@@ -129,7 +146,8 @@ make_frame                   \
     $SIZE_SQUARE             \
     $((BASE + RISE))         \
     $BASE                    \
-    "$STL_FRAME_WIDE"
+    "$STL_FRAME_WIDE"        \
+    $PADDING_EXTRA_HEIGHT
 
 make_frame                   \
     $FRAME_ABOVE_RELIEF      \
@@ -139,7 +157,8 @@ make_frame                   \
     $SIZE_SQUARE             \
     $((BASE + RISE))         \
     $BASE                    \
-    "$STL_FRAME_SQUARE"
+    "$STL_FRAME_SQUARE"      \
+    $PADDING_EXTRA_HEIGHT
 
 
 VERSION="${IMAGE_VERSION}_${CONFIG_VERSION}"
@@ -169,12 +188,15 @@ run_stage() {
                 ;;
 
             relief)
+                local FINAL_BASE=$((BASE + PADDING_EXTRA_HEIGHT))
                 echo "Relief ${png} -> ${rlf} .."
-                relief "$png" "$rlf" \
-                    --valley "$BASE" \
-                    --rise "$RISE"   \
-                    --size "$size"   \
-                    --flip
+                relief "$png" "$rlf"       \
+                    --valley "$FINAL_BASE" \
+                    --rise "$RISE"         \
+                    --size "$size"         \
+                    --invert               \
+                    --flip                 \
+
                 ;;
 
             merge)
