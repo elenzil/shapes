@@ -3,41 +3,62 @@
 // press F6 to render, then File > Export > STL.
 
 /* [Inside size (mm) - usable space with lid on] */
-inner_l = 80;
-inner_w = 60;
-inner_h = 40;
+inner_l = 80;     // 0.1
+inner_w = 60;     // 0.1
+inner_h = 40;     // 0.1
 
 /* [Walls] */
-wall      = 2;    // side wall thickness
-floor_t   = 2;    // floor thickness (also lid top thickness)
-r         = 4;    // outer corner/edge radius
+// side wall thickness
+wall      = 2;    // 0.1
+// floor thickness (also lid top thickness)
+floor_t   = 2;    // 0.1
+// outer radius of the vertical (wall) corners
+r         = 4;    // 0.1
+// outer radius of the top/bottom edges (bed side when printing)
+r_edge    = 1.5;  // 0.1
 
 /* [Lid] */
-lid_h     = 12;   // outer height of the lid piece
-lip_h     = 6;    // how far the lid's lip reaches down into the box
-lip_t     = 0.9;  // lip thickness; box wall there is wall - lip_t - clearance
-clearance = 0.2;  // gap between lip and box wall; raise if too tight
-min_rim   = 0.8;  // thinnest allowed box wall where the lip slides in
+// closed height minus box height (box piece = H - lid_h tall)
+lid_h     = 12;   // 0.1
+// overlap: how far the lid's skirt reaches down over the box's tongue
+lip_h     = 6;    // 0.1
+// thickness of the box's tongue (inner part of the wall)
+lip_t     = 0.9;  // 0.05
+// gap at each wall between tongue and lid skirt (taken from the skirt); raise if too tight
+clearance = 0.2;  // 0.05
+// thinnest allowed lid skirt (wall - lip_t - clearance)
+min_rim   = 0.8;  // 0.05
 
 /* [Floor ridges - keep envelopes from sliding] */
 ridges      = true;
-ridge_h     = 2;    // peak-to-trough height (mm)
-ridge_pitch = 4;    // wavelength (mm); ridges run parallel to the short side
+// peak-to-trough height (mm)
+ridge_h     = 2;    // 0.1
+// wavelength: distance from one peak to the next (mm); ridges run parallel to the short side
+ridge_pitch = 4;    // 0.1
 
 /* [Bottom engraving] */
-engrave_text  = "oxe 2026"; // leave empty for none
-engrave_size  = 2;    // letter height (mm)
-engrave_inset = 6;    // distance from the outer edges to the text (keep > r)
-engrave_depth = 0.6;  // how deep into the floor
+// leave empty for none
+engrave_text  = "oxe 2026";
+// letter height (mm)
+engrave_size  = 2;    // 0.1
+// distance from the outer edges to the text (keep > r)
+engrave_inset = 6;    // 0.1
+// how deep into the floor
+engrave_depth = 0.6;  // 0.05
 engrave_font  = "Liberation Sans:style=Bold";
 
 /* [Output] */
-part = "both"; // [both, box, lid, assembled]
-gap  = 10;     // spacing between parts on the bed
+// inlay = solid filler for the engraved text, same coordinates as box/both,
+// for printing the signature in a second colour
+part = "both"; // [both, box, lid, assembled, inlay]
+// spacing between parts on the bed
+gap  = 10;     // 0.5
 
 /* [Quality - higher is smoother but slower] */
-smooth      = 48;  // segments per full circle (corners, edges, text)
-ridge_steps = 16;  // points per ridge wavelength
+// segments per full circle (corners, edges, text)
+smooth      = 48;  // 1
+// smoothness of the ridge curve: points drawn per wavelength (not a ridge count)
+ridge_steps = 16;  // 1
 
 /* [Hidden] */
 $fn = smooth;
@@ -45,16 +66,18 @@ L  = inner_l + 2*wall;
 W  = inner_w + 2*wall;
 H  = inner_h + 2*floor_t;       // total closed height
 ri = max(r - wall, 0.5);        // inner corner radius
-body_h = H - lid_h;             // height of the box piece
+body_h = H - lid_h;             // height of the box piece (top of its tongue)
+seam_h = body_h - lip_h;        // outside seam, where the lid skirt meets the box
 e = 0.01;
 
-assert(H >= 2*r, "Box too short for this radius");
+assert(r_edge > 0 && r_edge <= r, "r_edge must be between 0 and r");
+assert(H >= 2*r_edge, "Box too short for this edge radius");
 assert(inner_h >= 2*ri, "Inside too short for this radius");
-assert(body_h - lip_h >= floor_t + ri, "Lid/lip too tall for this box");
-assert(lid_h > floor_t, "Lid must be taller than its top thickness");
+assert(seam_h >= floor_t + ri, "Lid/lip too tall for this box");
+assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's tongue");
 assert(engrave_depth < floor_t, "Engraving would cut through the floor");
 assert(wall - lip_t - clearance >= min_rim,
-       "Lip + clearance leave the box rim too thin; increase wall or reduce lip_t");
+       "Tongue + clearance leave the lid skirt too thin; increase wall or reduce lip_t");
 
 // Solid box, every edge and corner rounded with radius rr
 module rbox(l, w, h, rr) {
@@ -69,24 +92,39 @@ module rrect(l, w, rr) {
     offset(r = rr2) square([l - 2*rr2, w - 2*rr2], center = true);
 }
 
-module outer()  { rbox(L, W, H, r); }
+// Solid box with plan-view corner radius rc and top/bottom edge radius re:
+// hull of 8 corner rings (torus-like), each rc wide in plan, re in section.
+module rbox2(l, w, h, rc, re) {
+    hull()
+        for (x = [-1, 1], y = [-1, 1], z = [re, h - re])
+            translate([x*(l/2 - rc), y*(w/2 - rc), z])
+                rotate_extrude()
+                    intersection() {
+                        translate([rc - re, 0]) circle(re);
+                        translate([0, -re]) square([rc, 2*re]);  // keep x >= 0
+                    }
+}
+
+module outer()  { rbox2(L, W, H, r, r_edge); }
 module cavity() { translate([0, 0, floor_t]) rbox(inner_l, inner_w, inner_h, ri); }
 module shell()  { difference() { outer(); cavity(); } }
 
 module below(z) { translate([-L, -W, -e]) cube([2*L, 2*W, z + e]); }
 module above(z) { translate([-L, -W, z])  cube([2*L, 2*W, H]); }
 
-// Box: top of the wall is thinned on the inside (a rebate) so the lid's lip
-// can sit in it flush with the inner wall.
+// Box: the top lip_h of the wall is thinned on the OUTSIDE, leaving a tongue
+// (lip_t thick) whose inner face is flush with the cavity. The lid's skirt
+// slides down over it, so contents only ever touch the box.
 module box() {
-    t = lip_t + clearance;
     union() {
         difference() {
             intersection() { shell(); below(body_h); }
-            // rebate is clearance deeper than the lip, so the lid seats on the rim
-            translate([0, 0, body_h - lip_h - clearance])
-                linear_extrude(lip_h + clearance + 1)
-                    rrect(inner_l + 2*t, inner_w + 2*t, ri + t);
+            translate([0, 0, seam_h])
+                linear_extrude(lip_h + 1)
+                    difference() {
+                        square([2*L, 2*W], center = true);
+                        rrect(inner_l + 2*lip_t, inner_w + 2*lip_t, ri + lip_t);
+                    }
             engraving();
         }
         if (ridges) floor_ridges();
@@ -123,23 +161,36 @@ module engraving() {
     if (engrave_text != "")
         translate([0, 0, -e])
             linear_extrude(engrave_depth + e)
-                mirror([1, 0, 0])
-                    translate([L/2 - engrave_inset, -W/2 + engrave_inset])
-                        text(engrave_text, size = engrave_size, font = engrave_font,
-                             halign = "right", valign = "bottom");
+                engrave_2d();
 }
 
-// Lid in its assembled (closed) position. The lip's inner face lines up
-// with the box's inner wall, so the inside is smooth when closed.
+// Positive filler for the engraving: exactly fills the text cavity
+// (z = 0 to engrave_depth), for a second filament.
+module inlay() {
+    if (engrave_text != "")
+        linear_extrude(engrave_depth)
+            engrave_2d();
+}
+
+module engrave_2d() {
+    mirror([1, 0, 0])
+        translate([L/2 - engrave_inset, -W/2 + engrave_inset])
+            text(engrave_text, size = engrave_size, font = engrave_font,
+                 halign = "right", valign = "bottom");
+}
+
+// Lid in its assembled (closed) position. Its wall is thinned on the INSIDE
+// from the seam up to just above the box's tongue, forming a skirt that
+// slides over the tongue. The rebate is clearance taller than the tongue, so
+// the lid seats on the box's outer shoulder at seam_h. Above the rebate the
+// lid's inner wall is flush with the box's.
 module lid() {
-    union() {
-        intersection() { shell(); above(body_h); }
-        translate([0, 0, body_h - lip_h])
-            linear_extrude(lip_h + e)
-                difference() {
-                    rrect(inner_l + 2*lip_t, inner_w + 2*lip_t, ri + lip_t);
-                    rrect(inner_l, inner_w, ri);
-                }
+    t = lip_t + clearance;
+    difference() {
+        intersection() { shell(); above(seam_h); }
+        translate([0, 0, seam_h - 1])
+            linear_extrude(1 + lip_h + clearance)
+                rrect(inner_l + 2*t, inner_w + 2*t, ri + t);
     }
 }
 
@@ -148,11 +199,17 @@ module lid_print() {
     translate([0, 0, H]) rotate([180, 0, 0]) lid();
 }
 
-if (part == "box") box();
+// In F5 preview, show the inlay in place (red) so the colour layout is
+// visible. $preview is false for F6 / STL export, so exports stay clean.
+module preview_inlay() { if ($preview) color("red") inlay(); }
+
+if (part == "box") { box(); preview_inlay(); }
 else if (part == "lid") lid_print();
-else if (part == "assembled") { box(); color("orange", 0.6) lid(); }
+else if (part == "inlay") inlay();
+else if (part == "assembled") { box(); preview_inlay(); color("orange", 0.6) lid(); }
 else {
     box();
+    preview_inlay();
     // put the lid beside the box's long side, for a squarer footprint
     translate(L >= W ? [0, W + gap, 0] : [L + gap, 0, 0]) lid_print();
 }
