@@ -1,0 +1,26 @@
+{
+    "fileFormatVersion": "1",
+    "parameterSets": {
+        "New set 1": {
+            "clearance": "0.20000000000000001",
+            "engrave_size": "7",
+            "engrave_text": "OXE 2026",
+            "floor_t": "2",
+            "gap": "10",
+            "inner_h": "140",
+            "inner_l": "140",
+            "inner_w": "91",
+            "lid_h": "32",
+            "lip_h": "20",
+            "lip_t": "1",
+            "min_rim": "0.80000000000000004",
+            "part": "both",
+            "r": "4",
+            "ridge_h": "1",
+            "ridge_pitch": "5",
+            "ridge_steps": "30",
+            "smooth": "80",
+            "wall": "2.4"
+        }
+    }
+}
