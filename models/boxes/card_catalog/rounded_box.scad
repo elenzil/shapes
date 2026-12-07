@@ -40,9 +40,9 @@ bump_w     = 2;    // 0.1
 bump_z     = 2;    // 0.1
 // bump length as a fraction of each wall (centered; corners don't flex)
 bump_frac  = 0.4;  // 0.05
-// length of each rounded end, as a multiple of bump_h (3 -> 1.5 mm at bump_h 0.5);
-// keeps the ends equally steep (max slope pi/(2*k)) whatever the bump height
-bump_taper_k = 3;  // 0.1
+// length of each rounded end, as a multiple of bump_w (0.75 -> 1.5 mm at bump_w 2),
+// so the ends keep the same plan shape relative to the bump's width
+bump_taper_k = 0.75;  // 0.05
 // also put bumps on the short walls
 bump_short = false;
 
@@ -78,16 +78,24 @@ smooth      = 80;  // 1
 ridge_steps = 30;  // 1
 
 /* [Hidden] */
-bump_taper = bump_taper_k * bump_h;   // length of each rounded bump end
+// Fixed constants
+e         = 0.01;  // tiny overlap so coincident faces fuse / cut cleanly
+overcut   = 1;     // how far cutting and clipping tools reach past what they cut
+bump_back = 0.5;   // bump solids reach this far into the tongue, so they fuse
+min_ri    = 0.5;   // smallest inner corner radius (when r - wall gets tiny)
+min_skirt_groove = 0.4;  // thinnest lid skirt left behind a bump groove
+min_bump_seam    = 0.5;  // least solid skirt between the seam and a bump groove
+
+// Derived dimensions
 $fn = smooth;
 L  = inner_l + 2*wall;
 W  = inner_w + 2*wall;
 H  = inner_h + 2*floor_t;       // total closed height
-ri = max(r - wall, 0.5);        // inner corner radius
+ri = max(r - wall, min_ri);     // inner corner radius
 long_x = inner_l >= inner_w;    // long walls run along X (ridges, bumps, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its tongue)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
-e = 0.01;
+bump_taper = bump_taper_k * bump_w;   // length of each rounded bump end
 
 assert(r_edge > 0 && r_edge <= r, "r_edge must be between 0 and r");
 assert(H >= 2*r_edge, "Box too short for this edge radius");
@@ -102,29 +110,26 @@ assert(!bump || bump_frac * max(inner_l, inner_w) > 2*bump_taper,
        "Bump too short for its rounded ends; raise bump_frac or lower bump_taper_k");
 assert(!bump || !bump_short || bump_frac * min(inner_l, inner_w) > 2*bump_taper,
        "Short-wall bumps too short for their rounded ends");
-assert(!bump || bump_z - bump_w/2 - clearance > 0.5, "Bump too close to the seam; raise bump_z");
+assert(!bump || bump_z - bump_w/2 - clearance > min_bump_seam, "Bump too close to the seam; raise bump_z");
 assert(!bump || bump_z + bump_w/2 + clearance < overlap_h, "Bump above the tongue; lower bump_z or raise overlap_h");
-assert(!bump || bump_h < wall - tongue_t - clearance - 0.4, "Groove would leave the lid skirt too thin; lower bump_h");
+assert(!bump || wall - tongue_t - clearance - bump_h > min_skirt_groove,
+       "Groove would leave the lid skirt too thin; lower bump_h");
 
-// Solid box, every edge and corner rounded with radius rr
-module rbox(l, w, h, rr) {
-    hull()
-        for (x = [-1, 1], y = [-1, 1], z = [rr, h - rr])
-            translate([x*(l/2 - rr), y*(w/2 - rr), z]) sphere(rr);
-}
 
-// 2D rounded rectangle
+// ============================================================ generic helpers
+
+// Smooth 0 -> 1 ramp for t in [0, 1]: zero slope at both ends.
+function raised_cos(t) = (1 - cos(180 * t)) / 2;
+
+// 2D rounded rectangle, centered
 module rrect(l, w, rr) {
     rr2 = max(rr, e);
     offset(r = rr2) square([l - 2*rr2, w - 2*rr2], center = true);
 }
 
-// Plan outline of the cavity's vertical walls, grown outward by d.
-// d = tongue_t is the tongue's outer face; tongue_t + clearance the skirt's inner face.
-module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
-
-// Solid box with plan-view corner radius rc and top/bottom edge radius re:
-// hull of 8 corner rings (torus-like), each rc wide in plan, re in section.
+// Solid box (z from 0 to h) with plan-view corner radius rc and top/bottom
+// edge radius re: hull of 8 torus-like corner rings, each rc wide in plan and
+// re in section. rc == re gives spheres, i.e. fully rounded edges.
 module rbox2(l, w, h, rc, re) {
     hull()
         for (x = [-1, 1], y = [-1, 1], z = [re, h - re])
@@ -136,32 +141,52 @@ module rbox2(l, w, h, rc, re) {
                     }
 }
 
-module outer()  { rbox2(L, W, H, r, r_edge); }
-module cavity() { translate([0, 0, floor_t]) rbox(inner_l, inner_w, inner_h, ri); }
-module shell()  { difference() { outer(); cavity(); } }
+// Closed solid under a height field: surface points [xs[i], hs[i][j], vs[j]]
+// (height measured in +Y), with a flat back at y = back. xs runs along X,
+// vs along Z; both must be increasing.
+module heightfield_solid(xs, vs, hs, back) {
+    ns = len(xs) - 1;
+    nv = len(vs) - 1;
+    m  = nv + 1;
+    N  = (ns + 1) * m;
+    T  = function(i, j) i*m + j;       // surface point index
+    B  = function(i, j) N + i*m + j;   // back point index
+    pts = concat(
+        [for (i = [0:ns], j = [0:nv]) [xs[i], hs[i][j], vs[j]]],
+        [for (i = [0:ns], j = [0:nv]) [xs[i], back,     vs[j]]]);
+    faces = concat(
+        [for (i = [0:ns-1], j = [0:nv-1], f = [[T(i,j), T(i+1,j), T(i+1,j+1)],
+                                                [T(i,j), T(i+1,j+1), T(i,j+1)]]) f],
+        [for (i = [0:ns-1], j = [0:nv-1], f = [[B(i,j), B(i+1,j+1), B(i+1,j)],
+                                                [B(i,j), B(i,j+1), B(i+1,j+1)]]) f],
+        [for (i = [0:ns-1], f = [[T(i,0), B(i,0), T(i+1,0)],
+                                 [T(i+1,0), B(i,0), B(i+1,0)]]) f],
+        [for (i = [0:ns-1], f = [[T(i,nv), T(i+1,nv), B(i,nv)],
+                                 [T(i+1,nv), B(i+1,nv), B(i,nv)]]) f],
+        [for (j = [0:nv-1], f = [[T(0,j), T(0,j+1), B(0,j)],
+                                 [T(0,j+1), B(0,j+1), B(0,j)]]) f],
+        [for (j = [0:nv-1], f = [[T(ns,j), B(ns,j), T(ns,j+1)],
+                                 [T(ns,j+1), B(ns,j), B(ns,j+1)]]) f]);
+    polyhedron(pts, faces, convexity = 4);
+}
 
+// Slabs keeping everything below / above height z
 module below(z) { translate([-L, -W, -e]) cube([2*L, 2*W, z + e]); }
 module above(z) { translate([-L, -W, z])  cube([2*L, 2*W, H]); }
 
-// Box: the top overlap_h of the wall is thinned on the OUTSIDE, leaving a tongue
-// (tongue_t thick) whose inner face is flush with the cavity. The lid's skirt
-// slides down over it, so contents only ever touch the box.
-module box() {
-    union() {
-        difference() {
-            intersection() { shell(); below(body_h); }
-            translate([0, 0, seam_h])
-                linear_extrude(overlap_h + 1)
-                    difference() {
-                        square([2*L, 2*W], center = true);
-                        cavity_outline(tongue_t);
-                    }
-            engraving();
-        }
-        if (ridges) floor_ridges();
-        if (bump) bumps(0);
-    }
-}
+
+// ================================================================ base solids
+
+module outer()  { rbox2(L, W, H, r, r_edge); }
+module cavity() { translate([0, 0, floor_t]) rbox2(inner_l, inner_w, inner_h, ri, ri); }
+module shell()  { difference() { outer(); cavity(); } }
+
+// Plan outline of the cavity's vertical walls, grown outward by d.
+// d = tongue_t is the tongue's outer face; tongue_t + clearance the skirt's inner face.
+module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
+
+
+// =================================================================== features
 
 // Sine-wave ridges on the inside floor, running parallel to the short side
 // of the box, so envelope bottom edges settle into the troughs. A trough
@@ -172,57 +197,17 @@ module floor_ridges() {
     short = min(inner_l, inner_w);
     n     = ceil(long / (ridge_pitch / ridge_steps));
     prof  = concat(
-        [[-long/2, -1]],
+        [[-long/2, -overcut]],
         [for (i = [0:n]) let(x = -long/2 + i*long/n)
-            [x, ridge_h/2 * (1 - cos(360 * x / ridge_pitch))]],
-        [[long/2, -1]]);
+            [x, ridge_h * raised_cos(2 * x / ridge_pitch)]],
+        [[long/2, -overcut]]);
     intersection() {
         translate([0, 0, -e]) cavity();
         translate([0, 0, floor_t])
             rotate([0, 0, long_x ? 0 : 90])
                 rotate([90, 0, 0])
-                    linear_extrude(short + 1, center = true)
+                    linear_extrude(short + overcut, center = true)
                         polygon(prof);
-    }
-}
-
-// Text cut into the outside bottom, in the bottom-right corner as seen
-// when the box is turned over. Laid out in that upside-down view, then
-// mirrored into model coordinates.
-module engraving() {
-    if (engrave_text != "")
-        translate([0, 0, -e])
-            linear_extrude(engrave_depth + e)
-                engrave_2d();
-}
-
-// Positive filler for the engraving: exactly fills the text cavity
-// (z = 0 to engrave_depth), for a second filament.
-module inlay() {
-    if (engrave_text != "")
-        linear_extrude(engrave_depth)
-            engrave_2d();
-}
-
-module engrave_2d() {
-    mirror([1, 0, 0])
-        translate([L/2 - engrave_inset, -W/2 + engrave_inset])
-            text(engrave_text, size = engrave_size, font = engrave_font,
-                 halign = "right", valign = "bottom");
-}
-
-// Lid in its assembled (closed) position. Its wall is thinned on the INSIDE
-// from the seam up to just above the box's tongue, forming a skirt that
-// slides over the tongue. The rebate is clearance taller than the tongue, so
-// the lid seats on the box's outer shoulder at seam_h. Above the rebate the
-// lid's inner wall is flush with the box's.
-module lid() {
-    difference() {
-        intersection() { shell(); above(seam_h); }
-        translate([0, 0, seam_h - 1])
-            linear_extrude(1 + overlap_h + clearance)
-                cavity_outline(tongue_t + clearance);
-        if (bump) bumps(clearance);   // matching groove, grown by clearance
     }
 }
 
@@ -247,47 +232,90 @@ module bumps(g) {
 }
 
 // One bump segment along X, sticking out in +Y, centered at z = 0.
-// Surface height = h * hill(z) * taper(x):
+// Surface height = bump_h * hill(z) * taper(x):
 //   hill  = raised cosine across the bump; leaves the wall with zero slope
 //           (smooth blend), steepest slope pi*h/w (<= 45 deg, no supports).
-//   taper = raised cosine over bump_taper (= bump_taper_k * bump_h) at each end, so the ends round
-//           off smoothly into the wall instead of stopping abruptly.
+//   taper = raised cosine over bump_taper at each end, so the ends round off
+//           smoothly into the wall instead of stopping abruptly.
 // For the groove (g > 0) the same surface is lifted by g and grown by g in
 // width/length, so it keeps ~g clearance and blends into the skirt face.
-// Built as a polyhedron: a surface grid plus a flat back 0.5 mm into the wall.
 module bump_segment(seg_len, g) {
     w  = bump_w + 2*g;
-    hl = (seg_len + 2*g) / 2;              // half length
+    hl = (seg_len + 2*g) / 2;          // half length
     tp = bump_taper + g;
     nv = max(16, ceil(smooth / 2));    // samples across
     nt = max(8, ceil(smooth / 4));     // samples per rounded end
     xs = concat([for (k = [0:nt]) -hl + tp*k/nt],
                 [for (k = [0:nt]) hl - tp + tp*k/nt]);
     vs = [for (j = [0:nv]) -w/2 + w*j/nv];
-    ns = len(xs) - 1;
-    function tf(x) = let(d = hl - abs(x)) d >= tp ? 1 : (1 - cos(180 * d / tp)) / 2;
-    function hf(v) = (1 + cos(360 * v / w)) / 2;
-    m  = nv + 1;
-    N  = (ns + 1) * m;
-    T  = function(i, j) i*m + j;       // surface point index
-    B  = function(i, j) N + i*m + j;   // back point index
-    pts = concat(
-        [for (i = [0:ns], j = [0:nv]) [xs[i], g + bump_h * hf(vs[j]) * tf(xs[i]), vs[j]]],
-        [for (i = [0:ns], j = [0:nv]) [xs[i], -0.5, vs[j]]]);
-    faces = concat(
-        [for (i = [0:ns-1], j = [0:nv-1], f = [[T(i,j), T(i+1,j), T(i+1,j+1)],
-                                                [T(i,j), T(i+1,j+1), T(i,j+1)]]) f],
-        [for (i = [0:ns-1], j = [0:nv-1], f = [[B(i,j), B(i+1,j+1), B(i+1,j)],
-                                                [B(i,j), B(i,j+1), B(i+1,j+1)]]) f],
-        [for (i = [0:ns-1], f = [[T(i,0), B(i,0), T(i+1,0)],
-                                 [T(i+1,0), B(i,0), B(i+1,0)]]) f],
-        [for (i = [0:ns-1], f = [[T(i,nv), T(i+1,nv), B(i,nv)],
-                                 [T(i+1,nv), B(i+1,nv), B(i,nv)]]) f],
-        [for (j = [0:nv-1], f = [[T(0,j), T(0,j+1), B(0,j)],
-                                 [T(0,j+1), B(0,j+1), B(0,j)]]) f],
-        [for (j = [0:nv-1], f = [[T(ns,j), B(ns,j), T(ns,j+1)],
-                                 [T(ns,j+1), B(ns,j), B(ns,j+1)]]) f]);
-    polyhedron(pts, faces, convexity = 4);
+    hill  = function(v) 1 - raised_cos(2 * v / w);
+    taper = function(x) raised_cos(min(1, (hl - abs(x)) / tp));
+    hs = [for (x = xs) [for (v = vs) g + bump_h * hill(v) * taper(x)]];
+    heightfield_solid(xs, vs, hs, -bump_back);
+}
+
+// 2D text for the bottom engraving, in the bottom-right corner as seen when
+// the box is turned over: laid out in that upside-down view, then mirrored
+// into model coordinates.
+module engrave_2d() {
+    mirror([1, 0, 0])
+        translate([L/2 - engrave_inset, -W/2 + engrave_inset])
+            text(engrave_text, size = engrave_size, font = engrave_font,
+                 halign = "right", valign = "bottom");
+}
+
+// Text cut into the outside bottom
+module engraving() {
+    if (engrave_text != "")
+        translate([0, 0, -e])
+            linear_extrude(engrave_depth + e)
+                engrave_2d();
+}
+
+// Positive filler for the engraving: exactly fills the text cavity
+// (z = 0 to engrave_depth), for a second filament.
+module inlay() {
+    if (engrave_text != "")
+        linear_extrude(engrave_depth)
+            engrave_2d();
+}
+
+
+// ====================================================================== parts
+
+// Box: the top overlap_h of the wall is thinned on the OUTSIDE, leaving a tongue
+// (tongue_t thick) whose inner face is flush with the cavity. The lid's skirt
+// slides down over it, so contents only ever touch the box.
+module box() {
+    union() {
+        difference() {
+            intersection() { shell(); below(body_h); }
+            translate([0, 0, seam_h])
+                linear_extrude(overlap_h + overcut)
+                    difference() {
+                        square([2*L, 2*W], center = true);
+                        cavity_outline(tongue_t);
+                    }
+            engraving();
+        }
+        if (ridges) floor_ridges();
+        if (bump) bumps(0);
+    }
+}
+
+// Lid in its assembled (closed) position. Its wall is thinned on the INSIDE
+// from the seam up to just above the box's tongue, forming a skirt that
+// slides over the tongue. The rebate is clearance taller than the tongue, so
+// the lid seats on the box's outer shoulder at seam_h. Above the rebate the
+// lid's inner wall is flush with the box's.
+module lid() {
+    difference() {
+        intersection() { shell(); above(seam_h); }
+        translate([0, 0, seam_h - overcut])
+            linear_extrude(overcut + overlap_h + clearance)
+                cavity_outline(tongue_t + clearance);
+        if (bump) bumps(clearance);   // matching groove, grown by clearance
+    }
 }
 
 // Lid flipped top-down for printing, sitting on z = 0
@@ -298,6 +326,9 @@ module lid_print() {
 // In F5 preview, show the inlay in place (red) so the colour layout is
 // visible. $preview is false for F6 / STL export, so exports stay clean.
 module preview_inlay() { if ($preview) color("red") inlay(); }
+
+
+// =================================================================== dispatch
 
 if (part == "box") { box(); preview_inlay(); }
 else if (part == "lid") lid_print();
