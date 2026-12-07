@@ -29,6 +29,23 @@ clearance = 0.2;  // 0.05
 // thinnest allowed lid skirt (wall - lip_t - clearance)
 min_rim   = 0.8;  // 0.05
 
+/* [Snap bump - click when the lid seats] */
+// bump on the box tongue + matching groove in the lid skirt
+bump       = true;
+// how far the bump sticks out from the tongue (overlap with skirt = bump_h - clearance)
+bump_h     = 0.5;  // 0.05
+// bump height along the wall, at its base (cosine hill; >= 3.2 * bump_h keeps slopes <= 45 degrees)
+bump_w     = 2;    // 0.1
+// bump center height above the outside seam
+bump_z     = 2;    // 0.1
+// bump length as a fraction of each wall (centered; corners don't flex)
+bump_frac  = 0.4;  // 0.05
+// length of each rounded end, as a multiple of bump_h (3 -> 1.5 mm at bump_h 0.5);
+// keeps the ends equally steep (max slope pi/(2*k)) whatever the bump height
+bump_taper_k = 3;  // 0.1
+// also put bumps on the short walls
+bump_short = false;
+
 /* [Floor ridges - keep envelopes from sliding] */
 ridges      = true;
 // peak-to-trough height (mm)
@@ -61,6 +78,7 @@ smooth      = 48;  // 1
 ridge_steps = 16;  // 1
 
 /* [Hidden] */
+bump_taper = bump_taper_k * bump_h;   // length of each rounded bump end
 $fn = smooth;
 L  = inner_l + 2*wall;
 W  = inner_w + 2*wall;
@@ -78,6 +96,14 @@ assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's tongue")
 assert(engrave_depth < floor_t, "Engraving would cut through the floor");
 assert(wall - lip_t - clearance >= min_rim,
        "Tongue + clearance leave the lid skirt too thin; increase wall or reduce lip_t");
+assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps bump slopes <= 45 degrees)");
+assert(!bump || bump_frac * max(inner_l, inner_w) > 2*bump_taper,
+       "Bump too short for its rounded ends; raise bump_frac or lower bump_taper_k");
+assert(!bump || !bump_short || bump_frac * min(inner_l, inner_w) > 2*bump_taper,
+       "Short-wall bumps too short for their rounded ends");
+assert(!bump || bump_z - bump_w/2 - clearance > 0.5, "Bump too close to the seam; raise bump_z");
+assert(!bump || bump_z + bump_w/2 + clearance < lip_h, "Bump above the tongue; lower bump_z or raise lip_h");
+assert(!bump || bump_h < wall - lip_t - clearance - 0.4, "Groove would leave the lid skirt too thin; lower bump_h");
 
 // Solid box, every edge and corner rounded with radius rr
 module rbox(l, w, h, rr) {
@@ -128,6 +154,7 @@ module box() {
             engraving();
         }
         if (ridges) floor_ridges();
+        if (bump) beads(0);
     }
 }
 
@@ -191,7 +218,71 @@ module lid() {
         translate([0, 0, seam_h - 1])
             linear_extrude(1 + lip_h + clearance)
                 rrect(inner_l + 2*t, inner_w + 2*t, ri + t);
+        if (bump) beads(clearance);   // matching groove, grown by clearance
     }
+}
+
+// Snap bumps on the outer face of the box tongue (g = 0), or the matching
+// grooves for the lid skirt (g = clearance). Short segments centered on the
+// long walls (and optionally the short walls), where the skirt can flex.
+module beads(g) {
+    z = seam_h + bump_z;
+    long_x = inner_l >= inner_w;            // long walls run along X?
+    lx = bump_frac * inner_l;               // segment on the walls along X
+    ly = bump_frac * inner_w;               // segment on the walls along Y
+    along_x = long_x || bump_short;
+    along_y = !long_x || bump_short;
+    if (along_x)
+        for (m = [0, 1]) mirror([0, m, 0])
+            translate([0, inner_w/2 + lip_t, z]) bead(lx, g);
+    if (along_y)
+        for (m = [0, 1]) mirror([m, 0, 0])
+            rotate([0, 0, -90])
+                translate([0, inner_l/2 + lip_t, z]) bead(ly, g);
+}
+
+// One bump segment along X, sticking out in +Y, centered at z = 0.
+// Surface height = h * hill(z) * taper(x):
+//   hill  = raised cosine across the bump; leaves the wall with zero slope
+//           (smooth blend), steepest slope pi*h/w (<= 45 deg, no supports).
+//   taper = raised cosine over bump_taper (= bump_taper_k * bump_h) at each end, so the ends round
+//           off smoothly into the wall instead of stopping abruptly.
+// For the groove (g > 0) the same surface is lifted by g and grown by g in
+// width/length, so it keeps ~g clearance and blends into the skirt face.
+// Built as a polyhedron: a surface grid plus a flat back 0.5 mm into the wall.
+module bead(len, g) {
+    w  = bump_w + 2*g;
+    hl = (len + 2*g) / 2;              // half length
+    tp = bump_taper + g;
+    nv = max(16, ceil(smooth / 2));    // samples across
+    nt = max(8, ceil(smooth / 4));     // samples per rounded end
+    xs = concat([for (k = [0:nt]) -hl + tp*k/nt],
+                [for (k = [0:nt]) hl - tp + tp*k/nt]);
+    vs = [for (j = [0:nv]) -w/2 + w*j/nv];
+    ns = len(xs) - 1;
+    function tf(x) = let(d = hl - abs(x)) d >= tp ? 1 : (1 - cos(180 * d / tp)) / 2;
+    function hf(v) = (1 + cos(360 * v / w)) / 2;
+    m  = nv + 1;
+    N  = (ns + 1) * m;
+    T  = function(i, j) i*m + j;       // surface point index
+    B  = function(i, j) N + i*m + j;   // back point index
+    pts = concat(
+        [for (i = [0:ns], j = [0:nv]) [xs[i], g + bump_h * hf(vs[j]) * tf(xs[i]), vs[j]]],
+        [for (i = [0:ns], j = [0:nv]) [xs[i], -0.5, vs[j]]]);
+    faces = concat(
+        [for (i = [0:ns-1], j = [0:nv-1], f = [[T(i,j), T(i+1,j), T(i+1,j+1)],
+                                                [T(i,j), T(i+1,j+1), T(i,j+1)]]) f],
+        [for (i = [0:ns-1], j = [0:nv-1], f = [[B(i,j), B(i+1,j+1), B(i+1,j)],
+                                                [B(i,j), B(i,j+1), B(i+1,j+1)]]) f],
+        [for (i = [0:ns-1], f = [[T(i,0), B(i,0), T(i+1,0)],
+                                 [T(i+1,0), B(i,0), B(i+1,0)]]) f],
+        [for (i = [0:ns-1], f = [[T(i,nv), T(i+1,nv), B(i,nv)],
+                                 [T(i+1,nv), B(i+1,nv), B(i,nv)]]) f],
+        [for (j = [0:nv-1], f = [[T(0,j), T(0,j+1), B(0,j)],
+                                 [T(0,j+1), B(0,j+1), B(0,j)]]) f],
+        [for (j = [0:nv-1], f = [[T(ns,j), B(ns,j), T(ns,j+1)],
+                                 [T(ns,j+1), B(ns,j), B(ns,j+1)]]) f]);
+    polyhedron(pts, faces, convexity = 4);
 }
 
 // Lid flipped top-down for printing, sitting on z = 0
