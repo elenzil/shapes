@@ -1,36 +1,66 @@
-# Project: parametric rounded box with lid (OpenSCAD, FDM)
+# Project: card catalog box (OpenSCAD, FDM)
 
-Context carried over from a claude.ai chat (2026-12-04).
+Parametric rounded box with a slip-on lid, for FDM printing; currently used as
+a card catalog for envelopes ("resistor cards"). Started 2026-12-04 from a
+claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 
-## Goal
-A fairly simple box with a slip-on lid for FDM 3D printing. Rounded corners
-and edges everywhere, fully parametric, editable via the OpenSCAD Customizer.
+## Files
+- `rounded_box.scad` - the model. Its defaults equal the "resistor cards" preset.
+- `rounded_box.json` - Customizer presets: "resistor cards" (the real box,
+  140 x 91 x 140 inside) and "test print" (45 x 20 x 11 inside, for quick fit
+  tests). Every preset lists every parameter; keep them complete when adding
+  or renaming parameters (renames break preset keys - migrate them).
+- `scratch/` (gitignored) - renders, test exports, and `scratch/verify/`:
+  `export.sh <dir>` exports box/lid/inlay for both presets;
+  `compare.py <dirA> <dirB>` reports identical / metrics / boolean
+  symmetric-difference volume. Use it to prove refactors don't change output.
+- STL/3MF exports are gitignored.
 
-## Current state
-- `rounded_box.scad` is in this folder; it opens and works in OpenSCAD.
-- User has the Customizer working (Window > Customizer).
+## Command line
+OpenSCAD: `~/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD` (2026 snapshot;
+user also has it on PATH). Use `--backend=manifold` (fast). Example:
+`OpenSCAD -o out.stl --backend=manifold -p rounded_box.json -P "test print" -D 'part="box"' rounded_box.scad`
+Top-level variables are evaluated in order: define before use.
 
 ## Design as built
-- User sets INSIDE dimensions (inner_l, inner_w, inner_h; default 80x60x40 mm).
-  Outer = inner + 2*wall (sides) and + 2*floor_t (height).
-- Outer solid = hull of 8 torus-like corner rings (rbox2): vertical wall
-  corners have radius r (4), top/bottom horizontal edges have r_edge (1.5) to
-  cut bed-side overhang/curl and let a brim attach at the edge. (Was a hull of
-  spheres with r everywhere; the 4 mm bed-side rounding curled/lifted.)
-  Cavity = same construction, offset by wall/floor, radius ri = max(r - wall, 0.5).
-- The rounded shell is split at body_h = H - lid_h into box + lid.
-- Mating joint (swapped 2026-12-06 so contents only touch the box): the box's
-  top lip_h of wall is thinned on the OUTSIDE, leaving a tongue lip_t thick,
-  inner face flush with the cavity, top at body_h. The lid's wall is thinned on
-  the INSIDE (rebate lip_t + clearance wide, from seam_h up to body_h +
-  clearance), forming a skirt = wall - lip_t - clearance, asserted >= min_rim.
-  Outside seam is at seam_h = body_h - lip_h; lid seats on the box shoulder
-  there. Box piece height is still body_h (envelopes protrude above it).
-- `part` = both | box | lid | assembled. Lid is flipped upside down for printing.
-- Asserts guard against radius/height combos that break the geometry.
+- User sets INSIDE dimensions (inner_l, inner_w, inner_h). Outer = inner +
+  2*wall (sides) and + 2*floor_t (height). `long_x` = which way is long; it
+  drives ridge direction, which walls get bumps, and the bed layout.
+- Outer solid = rbox2: hull of 8 torus-like corner rings. Vertical corners
+  radius r (4); top/bottom edges r_edge (1.5) - small, to avoid bed-side
+  overhang curl and let a brim attach at the edge (4 mm bed-side rounding
+  curled/lifted). Cavity = rbox2 with ri = max(r - wall, min_ri) everywhere.
+- Shell split into box (top of tongue at body_h = H - lid_h) and lid.
+- Joint (contents only touch the box): box's top overlap_h of wall thinned on
+  the OUTSIDE -> tongue, tongue_t thick, inner face flush with the cavity. Lid
+  wall thinned on the INSIDE -> skirt = wall - tongue_t - clearance (asserted
+  >= min_skirt). All clearance comes from the skirt. Outside seam at
+  seam_h = body_h - overlap_h; lid seats on the box's shoulder there.
+  `cavity_outline(d)` gives the tongue face (d = tongue_t) and skirt face
+  (d = tongue_t + clearance).
+- Snap detent: cosine-hill bumps on the tongue's outer face near the seam,
+  matching grooves in the skirt (same surface lifted/grown by clearance).
+  Segments are bump_frac of the long walls (corners don't flex), ends taper
+  over bump_taper_k * bump_w. Built with heightfield_solid() (polyhedron).
+  Click stiffness ~ overlap = bump_h - clearance. 0.5 was too stiff;
+  0.35 and 0.25 under test (2026-12-06).
+- Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
+  the short side, so envelope bottom edges sit in the troughs.
+- Engraving: engrave_text in a bottom corner, mirrored to read correctly when
+  flipped. `part="inlay"` exports the matching filler (same coordinates) for
+  a second filament; F5 preview shows it in red.
+- `part` = both | box | lid | assembled | inlay (asserted). Lid prints upside
+  down; in "both" it sits beside the box's long side.
+- Quality: `smooth` ($fn) and `wave_steps` (points per cosine wave, ridges and
+  bumps).
 
-## Notes / possible next steps
-- Bed-side rounded edges overhang slightly; fine for r <= ~4 mm. Option offered:
-  switch bed-side edges to 45-degree chamfers.
-- Offered: slider ranges in Customizer comments (e.g. `wall = 2; // [1:0.2:4]`),
-  friction/snap bump on lid, finger notches, dividers, label recess.
+## User preferences
+- Commit directly on main; stage only files in this folder (the repo has lots
+  of unrelated uncommitted work).
+- Customizer step sizes are set by a trailing `// 0.1` comment; descriptions
+  go on the line above each parameter.
+
+## Possible next steps
+- Pick the bump height from the 0.35 / 0.25 test prints; set it in both presets.
+- SVG line-art inlay (import() + same engrave/inlay path) - on hold.
+- Previously offered: finger notches, dividers, label recess.

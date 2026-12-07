@@ -58,7 +58,7 @@ ridge_pitch = 5;    // 0.1
 engrave_text  = "OXE 2026";
 // letter height (mm)
 engrave_size  = 6;    // 0.1
-// distance from the outer edges to the text (keep > r)
+// distance from the outer edges to the text (keep it past r_edge, and clear of the r corner)
 engrave_inset = 6;    // 0.1
 // how deep into the floor
 engrave_depth = 0.6;  // 0.05
@@ -74,8 +74,8 @@ gap  = 10;     // 0.5
 /* [Quality - higher is smoother but slower] */
 // segments per full circle (corners, edges, text)
 smooth      = 80;  // 1
-// smoothness of the ridge curve: points drawn per wavelength (not a ridge count)
-ridge_steps = 30;  // 1
+// smoothness of the wavy curves (floor ridges, snap bumps): points per wave
+wave_steps  = 40;  // 1
 
 /* [Hidden] */
 // Fixed constants
@@ -97,6 +97,8 @@ body_h = H - lid_h;             // height of the box piece (top of its tongue)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
 bump_taper = bump_taper_k * bump_w;   // length of each rounded bump end
 
+assert(search([part], ["both", "box", "lid", "assembled", "inlay"])[0] != [],
+       str("Unknown part \"", part, "\"; use both, box, lid, assembled or inlay"));
 assert(r_edge > 0 && r_edge <= r, "r_edge must be between 0 and r");
 assert(H >= 2*r_edge, "Box too short for this edge radius");
 assert(inner_h >= 2*ri, "Inside too short for this radius");
@@ -195,7 +197,7 @@ module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
 module floor_ridges() {
     long  = max(inner_l, inner_w);
     short = min(inner_l, inner_w);
-    n     = ceil(long / (ridge_pitch / ridge_steps));
+    n     = ceil(long / (ridge_pitch / wave_steps));
     prof  = concat(
         [[-long/2, -overcut]],
         [for (i = [0:n]) let(x = -long/2 + i*long/n)
@@ -243,8 +245,8 @@ module bump_segment(seg_len, g) {
     w  = bump_w + 2*g;
     hl = (seg_len + 2*g) / 2;          // half length
     tp = bump_taper + g;
-    nv = max(16, ceil(smooth / 2));    // samples across
-    nt = max(8, ceil(smooth / 4));     // samples per rounded end
+    nv = wave_steps;                   // samples across (the hill is one wave)
+    nt = ceil(wave_steps / 2);         // samples per rounded end (half a wave)
     xs = concat([for (k = [0:nt]) -hl + tp*k/nt],
                 [for (k = [0:nt]) hl - tp + tp*k/nt]);
     vs = [for (j = [0:nv]) -w/2 + w*j/nv];

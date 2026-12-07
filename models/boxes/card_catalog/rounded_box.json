@@ -28,11 +28,11 @@
             "r_edge": "1.5",
             "ridge_h": "0.5",
             "ridge_pitch": "5.0",
-            "ridge_steps": "30",
             "ridges": "true",
             "smooth": "80",
             "tongue_t": "1.0",
-            "wall": "2.4"
+            "wall": "2.4",
+            "wave_steps": "40"
         },
         "test print": {
             "bump": "true",
@@ -61,11 +61,11 @@
             "r_edge": "1.5",
             "ridge_h": "0.5",
             "ridge_pitch": "5.0",
-            "ridge_steps": "30",
             "ridges": "true",
             "smooth": "80",
             "tongue_t": "1.0",
-            "wall": "2.4"
+            "wall": "2.4",
+            "wave_steps": "40"
         }
     }
 }
