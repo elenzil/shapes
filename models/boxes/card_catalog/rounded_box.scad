@@ -29,22 +29,23 @@ clearance = 0.2;  // 0.05
 // thinnest allowed lid skirt (wall - tongue_t - clearance)
 min_skirt = 0.8;  // 0.05
 
-/* [Snap bump - click when the lid seats] */
-// bump on the box tongue + matching groove in the lid skirt
-bump       = true;
-// how far the bump sticks out from the tongue (overlap with skirt = bump_h - clearance)
-bump_h     = 0.5;  // 0.05
-// bump height along the wall, at its base (cosine hill; >= 3.2 * bump_h keeps slopes <= 45 degrees)
-bump_w     = 2;    // 0.1
-// bump center height above the outside seam
-bump_z     = 2;    // 0.1
-// bump length as a fraction of each wall (centered; corners don't flex)
-bump_frac  = 0.4;  // 0.05
-// length of each rounded end, as a multiple of bump_w (0.75 -> 1.5 mm at bump_w 2),
-// so the ends keep the same plan shape relative to the bump's width
-bump_taper_k = 0.75;  // 0.05
-// also put bumps on the short walls
-bump_short = false;
+/* [Snap dots - click when the lid seats] */
+// dots on the box tongue + matching dimples in the lid skirt
+bump         = true;
+// how far each dot sticks out from the tongue (overlap with skirt = bump_h - clearance)
+bump_h       = 0.35; // 0.05
+// dot size up/down the wall (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
+bump_w       = 2;    // 0.1
+// dot size along the wall; = bump_w for round dots, longer for ovals / short bars
+bump_l       = 2;    // 0.1
+// dot center height above the outside seam
+bump_z       = 2;    // 0.1
+// distance between dot centers along a wall; bigger boxes get more dots
+bump_spacing = 9;    // 0.5
+// keep dots at least this far from each end of a wall (corners don't flex)
+bump_margin  = 15;   // 0.5
+// also put dots on the short walls
+bump_short   = false;
 
 /* [Floor ridges - keep envelopes from sliding] */
 ridges      = true;
@@ -57,7 +58,7 @@ ridge_pitch = 5;    // 0.1
 // leave empty for none
 engrave_text  = "OXE 2026";
 // letter height (mm)
-engrave_size  = 6;    // 0.1
+engrave_size  = 7;    // 0.1
 // distance from the outer edges to the text (keep it past r_edge, and clear of the r corner)
 engrave_inset = 6;    // 0.1
 // how deep into the floor
@@ -95,7 +96,6 @@ ri = max(r - wall, min_ri);     // inner corner radius
 long_x = inner_l >= inner_w;    // long walls run along X (ridges, bumps, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its tongue)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
-bump_taper = bump_taper_k * bump_w;   // length of each rounded bump end
 
 assert(search([part], ["both", "box", "lid", "assembled", "inlay"])[0] != [],
        str("Unknown part \"", part, "\"; use both, box, lid, assembled or inlay"));
@@ -108,10 +108,8 @@ assert(engrave_depth < floor_t, "Engraving would cut through the floor");
 assert(wall - tongue_t - clearance >= min_skirt,
        "Tongue + clearance leave the lid skirt too thin; increase wall or reduce tongue_t");
 assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps bump slopes <= 45 degrees)");
-assert(!bump || bump_frac * max(inner_l, inner_w) > 2*bump_taper,
-       "Bump too short for its rounded ends; raise bump_frac or lower bump_taper_k");
-assert(!bump || !bump_short || bump_frac * min(inner_l, inner_w) > 2*bump_taper,
-       "Short-wall bumps too short for their rounded ends");
+assert(!bump || bump_l >= bump_w, "bump_l must be at least bump_w (bump_l = bump_w is a round dot)");
+assert(!bump || bump_spacing > bump_l + 2*clearance, "bump_spacing too small; dots would merge");
 assert(!bump || bump_z - bump_w/2 - clearance > min_bump_seam, "Bump too close to the seam; raise bump_z");
 assert(!bump || bump_z + bump_w/2 + clearance < overlap_h, "Bump above the tongue; lower bump_z or raise overlap_h");
 assert(!bump || wall - tongue_t - clearance - bump_h > min_skirt_groove,
@@ -213,46 +211,48 @@ module floor_ridges() {
     }
 }
 
-// Snap bumps on the outer face of the box tongue (g = 0), or the matching
-// grooves for the lid skirt (g = clearance). Short segments centered on the
-// long walls (and optionally the short walls), where the skirt can flex.
+// Dot centers along a wall of length len: as many as fit bump_spacing apart
+// inside the end margins (at least one), centered on the wall.
+function dot_positions(len) =
+    let(n = max(1, floor((len - 2*bump_margin) / bump_spacing) + 1))
+    [for (k = [0:n-1]) (k - (n-1)/2) * bump_spacing];
+
+// Snap dots on the outer face of the box tongue (g = 0), or the matching
+// dimples for the lid skirt (g = clearance). On the long walls (and optionally
+// the short walls); the count scales with wall length via bump_spacing.
 module bumps(g) {
     z = seam_h + bump_z;
     fx = inner_l/2 + tongue_t;              // tongue outer faces (= cavity_outline(tongue_t))
     fy = inner_w/2 + tongue_t;
-    lx = bump_frac * inner_l;               // segment on the walls along X
-    ly = bump_frac * inner_w;               // segment on the walls along Y
     along_x = long_x || bump_short;
     along_y = !long_x || bump_short;
     if (along_x)
-        for (m = [0, 1]) mirror([0, m, 0])
-            translate([0, fy, z]) bump_segment(lx, g);
+        for (m = [0, 1], x = dot_positions(inner_l)) mirror([0, m, 0])
+            translate([x, fy, z]) dot(g);
     if (along_y)
-        for (m = [0, 1]) mirror([m, 0, 0])
+        for (m = [0, 1], y = dot_positions(inner_w)) mirror([m, 0, 0])
             rotate([0, 0, -90])
-                translate([0, fx, z]) bump_segment(ly, g);
+                translate([-y, fx, z]) dot(g);
 }
 
-// One bump segment along X, sticking out in +Y, centered at z = 0.
-// Surface height = bump_h * hill(z) * taper(x):
-//   hill  = raised cosine across the bump; leaves the wall with zero slope
-//           (smooth blend), steepest slope pi*h/w (<= 45 deg, no supports).
-//   taper = raised cosine over bump_taper at each end, so the ends round off
-//           smoothly into the wall instead of stopping abruptly.
-// For the groove (g > 0) the same surface is lifted by g and grown by g in
-// width/length, so it keeps ~g clearance and blends into the skirt face.
-module bump_segment(seg_len, g) {
-    w  = bump_w + 2*g;
-    hl = (seg_len + 2*g) / 2;          // half length
-    tp = bump_taper + g;
-    nv = wave_steps;                   // samples across (the hill is one wave)
-    nt = ceil(wave_steps / 2);         // samples per rounded end (half a wave)
-    xs = concat([for (k = [0:nt]) -hl + tp*k/nt],
-                [for (k = [0:nt]) hl - tp + tp*k/nt]);
-    vs = [for (j = [0:nv]) -w/2 + w*j/nv];
-    hill  = function(v) 1 - raised_cos(2 * v / w);
-    taper = function(x) raised_cos(min(1, (hl - abs(x)) / tp));
-    hs = [for (x = xs) [for (v = vs) g + bump_h * hill(v) * taper(x)]];
+// One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0.
+// A cosine dome around a short center line (bump_l - bump_w long, along X):
+// height = bump_h * (1 - raised_cos(d / R)), d = distance to that line,
+// R = bump_w / 2. Zero slope at the rim (smooth blend into the wall) and at
+// the top; steepest slope pi*h/w (<= 45 deg, prints without support).
+// For the dimple (g > 0) the same dome is lifted by g and grown by g, so it
+// keeps ~g clearance and blends into the skirt face.
+module dot(g) {
+    R  = bump_w/2 + g;
+    hl = (bump_l - bump_w)/2;          // half length of the center line
+    xe = hl + R;                       // half extent along X
+    nv = wave_steps;                   // samples across (the dome is one wave)
+    nx = max(nv, ceil(2*xe / (2*R) * nv));
+    xs = [for (i = [0:nx]) -xe + 2*xe*i/nx];
+    vs = [for (j = [0:nv]) -R + 2*R*j/nv];
+    dome = function(x, v) let(dx = max(0, abs(x) - hl), d = sqrt(dx*dx + v*v))
+        1 - raised_cos(min(1, d / R));
+    hs = [for (x = xs) [for (v = vs) g + bump_h * dome(x, v)]];
     heightfield_solid(xs, vs, hs, -bump_back);
 }
 

@@ -15,6 +15,10 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
   `compare.py <dirA> <dirB>` reports identical / metrics / boolean
   symmetric-difference volume. Use it to prove refactors don't change output.
 - STL/3MF exports are gitignored.
+- `abandoned/rounded_box_fc.py` - FreeCAD (OCC) port, abandoned 2026-12-06 at
+  the user's request; stale (predates the dots) and won't run as-is. Lesson
+  learned: OCC booleans fail silently on near-tangent contact (ridge troughs,
+  bump blends) - features had to be lifted ~0.01 mm off their faces.
 
 ## Command line
 OpenSCAD: `~/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD` (2026 snapshot;
@@ -38,12 +42,15 @@ Top-level variables are evaluated in order: define before use.
   seam_h = body_h - overlap_h; lid seats on the box's shoulder there.
   `cavity_outline(d)` gives the tongue face (d = tongue_t) and skirt face
   (d = tongue_t + clearance).
-- Snap detent: cosine-hill bumps on the tongue's outer face near the seam,
-  matching grooves in the skirt (same surface lifted/grown by clearance).
-  Segments are bump_frac of the long walls (corners don't flex), ends taper
-  over bump_taper_k * bump_w. Built with heightfield_solid() (polyhedron).
-  Click stiffness ~ overlap = bump_h - clearance. 0.5 was too stiff;
-  0.35 and 0.25 under test (2026-12-06).
+- Snap detent = dots (2026-12-06; were long rails): cosine domes on the
+  tongue's outer face near the seam, matching dimples in the skirt (same dome
+  lifted/grown by clearance). bump_w = size up the wall, bump_l = size along it
+  (= bump_w -> round; longer -> oval/bar). Count scales with wall length:
+  dot_positions() fits as many as possible bump_spacing apart inside
+  bump_margin from each end (min 1, centered). Long walls only unless
+  bump_short. Built with heightfield_solid(). Click stiffness ~ overlap =
+  bump_h - clearance; rails tested at 0.5 (too stiff), 0.35 (chosen), 0.25.
+  Dots at 0.35 not yet print-tested.
 - Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
   the short side, so envelope bottom edges sit in the troughs.
 - Engraving: engrave_text in a bottom corner, mirrored to read correctly when
@@ -61,6 +68,5 @@ Top-level variables are evaluated in order: define before use.
   go on the line above each parameter.
 
 ## Possible next steps
-- Pick the bump height from the 0.35 / 0.25 test prints; set it in both presets.
 - SVG line-art inlay (import() + same engrave/inlay path) - on hold.
 - Previously offered: finger notches, dividers, label recess.
