@@ -3,13 +3,13 @@
 // press F6 to render, then File > Export > STL.
 
 /* [Inside size (mm) - usable space with lid on] */
-inner_l = 80;     // 0.1
-inner_w = 60;     // 0.1
-inner_h = 40;     // 0.1
+inner_l = 140;    // 0.1
+inner_w = 91;     // 0.1
+inner_h = 140;    // 0.1
 
 /* [Walls] */
 // side wall thickness
-wall      = 2;    // 0.1
+wall      = 2.4;  // 0.1
 // floor thickness (also lid top thickness)
 floor_t   = 2;    // 0.1
 // outer radius of the vertical (wall) corners
@@ -19,15 +19,15 @@ r_edge    = 1.5;  // 0.1
 
 /* [Lid] */
 // closed height minus box height (box piece = H - lid_h tall)
-lid_h     = 12;   // 0.1
+lid_h     = 32;   // 0.1
 // overlap: how far the lid's skirt reaches down over the box's tongue
-lip_h     = 6;    // 0.1
+overlap_h = 20;   // 0.1
 // thickness of the box's tongue (inner part of the wall)
-lip_t     = 0.9;  // 0.05
+tongue_t  = 1;    // 0.05
 // gap at each wall between tongue and lid skirt (taken from the skirt); raise if too tight
 clearance = 0.2;  // 0.05
-// thinnest allowed lid skirt (wall - lip_t - clearance)
-min_rim   = 0.8;  // 0.05
+// thinnest allowed lid skirt (wall - tongue_t - clearance)
+min_skirt = 0.8;  // 0.05
 
 /* [Snap bump - click when the lid seats] */
 // bump on the box tongue + matching groove in the lid skirt
@@ -49,15 +49,15 @@ bump_short = false;
 /* [Floor ridges - keep envelopes from sliding] */
 ridges      = true;
 // peak-to-trough height (mm)
-ridge_h     = 2;    // 0.1
+ridge_h     = 0.5;  // 0.1
 // wavelength: distance from one peak to the next (mm); ridges run parallel to the short side
-ridge_pitch = 4;    // 0.1
+ridge_pitch = 5;    // 0.1
 
 /* [Bottom engraving] */
 // leave empty for none
-engrave_text  = "oxe 2026";
+engrave_text  = "OXE 2026";
 // letter height (mm)
-engrave_size  = 2;    // 0.1
+engrave_size  = 6;    // 0.1
 // distance from the outer edges to the text (keep > r)
 engrave_inset = 6;    // 0.1
 // how deep into the floor
@@ -73,9 +73,9 @@ gap  = 10;     // 0.5
 
 /* [Quality - higher is smoother but slower] */
 // segments per full circle (corners, edges, text)
-smooth      = 48;  // 1
+smooth      = 80;  // 1
 // smoothness of the ridge curve: points drawn per wavelength (not a ridge count)
-ridge_steps = 16;  // 1
+ridge_steps = 30;  // 1
 
 /* [Hidden] */
 bump_taper = bump_taper_k * bump_h;   // length of each rounded bump end
@@ -84,26 +84,27 @@ L  = inner_l + 2*wall;
 W  = inner_w + 2*wall;
 H  = inner_h + 2*floor_t;       // total closed height
 ri = max(r - wall, 0.5);        // inner corner radius
+long_x = inner_l >= inner_w;    // long walls run along X (ridges, bumps, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its tongue)
-seam_h = body_h - lip_h;        // outside seam, where the lid skirt meets the box
+seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
 e = 0.01;
 
 assert(r_edge > 0 && r_edge <= r, "r_edge must be between 0 and r");
 assert(H >= 2*r_edge, "Box too short for this edge radius");
 assert(inner_h >= 2*ri, "Inside too short for this radius");
-assert(seam_h >= floor_t + ri, "Lid/lip too tall for this box");
+assert(seam_h >= floor_t + ri, "lid_h + overlap_h too tall for this box");
 assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's tongue");
 assert(engrave_depth < floor_t, "Engraving would cut through the floor");
-assert(wall - lip_t - clearance >= min_rim,
-       "Tongue + clearance leave the lid skirt too thin; increase wall or reduce lip_t");
+assert(wall - tongue_t - clearance >= min_skirt,
+       "Tongue + clearance leave the lid skirt too thin; increase wall or reduce tongue_t");
 assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps bump slopes <= 45 degrees)");
 assert(!bump || bump_frac * max(inner_l, inner_w) > 2*bump_taper,
        "Bump too short for its rounded ends; raise bump_frac or lower bump_taper_k");
 assert(!bump || !bump_short || bump_frac * min(inner_l, inner_w) > 2*bump_taper,
        "Short-wall bumps too short for their rounded ends");
 assert(!bump || bump_z - bump_w/2 - clearance > 0.5, "Bump too close to the seam; raise bump_z");
-assert(!bump || bump_z + bump_w/2 + clearance < lip_h, "Bump above the tongue; lower bump_z or raise lip_h");
-assert(!bump || bump_h < wall - lip_t - clearance - 0.4, "Groove would leave the lid skirt too thin; lower bump_h");
+assert(!bump || bump_z + bump_w/2 + clearance < overlap_h, "Bump above the tongue; lower bump_z or raise overlap_h");
+assert(!bump || bump_h < wall - tongue_t - clearance - 0.4, "Groove would leave the lid skirt too thin; lower bump_h");
 
 // Solid box, every edge and corner rounded with radius rr
 module rbox(l, w, h, rr) {
@@ -117,6 +118,10 @@ module rrect(l, w, rr) {
     rr2 = max(rr, e);
     offset(r = rr2) square([l - 2*rr2, w - 2*rr2], center = true);
 }
+
+// Plan outline of the cavity's vertical walls, grown outward by d.
+// d = tongue_t is the tongue's outer face; tongue_t + clearance the skirt's inner face.
+module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
 
 // Solid box with plan-view corner radius rc and top/bottom edge radius re:
 // hull of 8 corner rings (torus-like), each rc wide in plan, re in section.
@@ -138,23 +143,23 @@ module shell()  { difference() { outer(); cavity(); } }
 module below(z) { translate([-L, -W, -e]) cube([2*L, 2*W, z + e]); }
 module above(z) { translate([-L, -W, z])  cube([2*L, 2*W, H]); }
 
-// Box: the top lip_h of the wall is thinned on the OUTSIDE, leaving a tongue
-// (lip_t thick) whose inner face is flush with the cavity. The lid's skirt
+// Box: the top overlap_h of the wall is thinned on the OUTSIDE, leaving a tongue
+// (tongue_t thick) whose inner face is flush with the cavity. The lid's skirt
 // slides down over it, so contents only ever touch the box.
 module box() {
     union() {
         difference() {
             intersection() { shell(); below(body_h); }
             translate([0, 0, seam_h])
-                linear_extrude(lip_h + 1)
+                linear_extrude(overlap_h + 1)
                     difference() {
                         square([2*L, 2*W], center = true);
-                        rrect(inner_l + 2*lip_t, inner_w + 2*lip_t, ri + lip_t);
+                        cavity_outline(tongue_t);
                     }
             engraving();
         }
         if (ridges) floor_ridges();
-        if (bump) beads(0);
+        if (bump) bumps(0);
     }
 }
 
@@ -174,7 +179,7 @@ module floor_ridges() {
     intersection() {
         translate([0, 0, -e]) cavity();
         translate([0, 0, floor_t])
-            rotate([0, 0, inner_l >= inner_w ? 0 : 90])
+            rotate([0, 0, long_x ? 0 : 90])
                 rotate([90, 0, 0])
                     linear_extrude(short + 1, center = true)
                         polygon(prof);
@@ -212,33 +217,33 @@ module engrave_2d() {
 // the lid seats on the box's outer shoulder at seam_h. Above the rebate the
 // lid's inner wall is flush with the box's.
 module lid() {
-    t = lip_t + clearance;
     difference() {
         intersection() { shell(); above(seam_h); }
         translate([0, 0, seam_h - 1])
-            linear_extrude(1 + lip_h + clearance)
-                rrect(inner_l + 2*t, inner_w + 2*t, ri + t);
-        if (bump) beads(clearance);   // matching groove, grown by clearance
+            linear_extrude(1 + overlap_h + clearance)
+                cavity_outline(tongue_t + clearance);
+        if (bump) bumps(clearance);   // matching groove, grown by clearance
     }
 }
 
 // Snap bumps on the outer face of the box tongue (g = 0), or the matching
 // grooves for the lid skirt (g = clearance). Short segments centered on the
 // long walls (and optionally the short walls), where the skirt can flex.
-module beads(g) {
+module bumps(g) {
     z = seam_h + bump_z;
-    long_x = inner_l >= inner_w;            // long walls run along X?
+    fx = inner_l/2 + tongue_t;              // tongue outer faces (= cavity_outline(tongue_t))
+    fy = inner_w/2 + tongue_t;
     lx = bump_frac * inner_l;               // segment on the walls along X
     ly = bump_frac * inner_w;               // segment on the walls along Y
     along_x = long_x || bump_short;
     along_y = !long_x || bump_short;
     if (along_x)
         for (m = [0, 1]) mirror([0, m, 0])
-            translate([0, inner_w/2 + lip_t, z]) bead(lx, g);
+            translate([0, fy, z]) bump_segment(lx, g);
     if (along_y)
         for (m = [0, 1]) mirror([m, 0, 0])
             rotate([0, 0, -90])
-                translate([0, inner_l/2 + lip_t, z]) bead(ly, g);
+                translate([0, fx, z]) bump_segment(ly, g);
 }
 
 // One bump segment along X, sticking out in +Y, centered at z = 0.
@@ -250,9 +255,9 @@ module beads(g) {
 // For the groove (g > 0) the same surface is lifted by g and grown by g in
 // width/length, so it keeps ~g clearance and blends into the skirt face.
 // Built as a polyhedron: a surface grid plus a flat back 0.5 mm into the wall.
-module bead(len, g) {
+module bump_segment(seg_len, g) {
     w  = bump_w + 2*g;
-    hl = (len + 2*g) / 2;              // half length
+    hl = (seg_len + 2*g) / 2;              // half length
     tp = bump_taper + g;
     nv = max(16, ceil(smooth / 2));    // samples across
     nt = max(8, ceil(smooth / 4));     // samples per rounded end
@@ -302,5 +307,5 @@ else {
     box();
     preview_inlay();
     // put the lid beside the box's long side, for a squarer footprint
-    translate(L >= W ? [0, W + gap, 0] : [L + gap, 0, 0]) lid_print();
+    translate(long_x ? [0, W + gap, 0] : [L + gap, 0, 0]) lid_print();
 }
