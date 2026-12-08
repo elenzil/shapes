@@ -7,8 +7,9 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 ## Files
 - `rounded_box.scad` - the model. Its defaults equal the "resistor cards" preset.
 - `rounded_box.json` - Customizer presets: "resistor cards" (the real box,
-  140 x 91 x 140 inside) and "test print" (45 x 20 x 11 inside, for quick fit
-  tests). Every preset lists every parameter; keep them complete when adding
+  140 x 91 x 140 inside), "short full" (same footprint and full 20 mm joint,
+  inside height cut to 24 - cheap full-size fit test) and "test print"
+  (45 x 20 x 11 inside, for quick fit tests). Every preset lists every parameter; keep them complete when adding
   or renaming parameters (renames break preset keys - migrate them).
 - `scratch/` (gitignored) - renders, test exports, and `scratch/verify/`:
   `export.sh <dir>` exports box/lid/inlay for both presets;
@@ -52,7 +53,14 @@ Top-level variables are evaluated in order: define before use.
   bump_margin from each end (min 1, centered). Long walls only unless
   bump_short. Built with heightfield_solid(). Click stiffness ~ overlap =
   bump_h - clearance; rails tested at 0.5 (too stiff), 0.35 (chosen), 0.25.
-  Dots at 0.35 not yet print-tested.
+  Dots: 2 mm dots at 0.35 printed on the test box (2026-12-07); then 4 mm at
+  0.4 on the short full print - fit great but the click was nil. Now (2026-12-07):
+  3 mm dots, bump_h 0.6 (skirt behind a dimple = 0.6 mm), bump_gap 4 (edge to
+  edge; pitch = bump_l + bump_gap, replaced bump_spacing), bump_z 5, and
+  bump_arc 7: dots rise along a raised-cosine arch, ends at bump_z, wall middle
+  bump_arc higher. Intended: the middle dots start rubbing ~bump_arc earlier
+  as the lid goes on - a bit of tactile feedback before the full click. Test print uses bump_z 3, arc 1
+  (its 6 mm overlap can't fit more).
 - Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
   the short side, so envelope bottom edges sit in the troughs. With ridge_up
   > 0 they bend up the long walls: floor piece (linear_extrude), fillet piece

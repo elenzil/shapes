@@ -33,15 +33,17 @@ min_skirt = 0.8;  // 0.05
 // dots on the box tongue + matching dimples in the lid skirt
 bump         = true;
 // how far each dot sticks out from the tongue (overlap with skirt = bump_h - clearance)
-bump_h       = 0.35; // 0.05
+bump_h       = 0.6;  // 0.05
 // dot size up/down the wall (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
-bump_w       = 2;    // 0.1
+bump_w       = 3;    // 0.1
 // dot size along the wall; = bump_w for round dots, longer for ovals / short bars
-bump_l       = 2;    // 0.1
-// dot center height above the outside seam
-bump_z       = 2;    // 0.1
-// distance between dot centers along a wall; bigger boxes get more dots
-bump_spacing = 5;    // 0.5
+bump_l       = 3;    // 0.1
+// dot center height above the outside seam (for the end dots of a wall)
+bump_z       = 5;    // 0.1
+// dots rise along a cosine arch: the middle of each wall is this much higher than the ends
+bump_arc     = 7;    // 0.5
+// gap between neighbouring dots (edge to edge); bigger boxes get more dots
+bump_gap     = 4;    // 0.5
 // keep dots at least this far from each end of a wall (corners don't flex)
 bump_margin  = 15;   // 0.5
 // also put dots on the short walls
@@ -60,7 +62,7 @@ ridge_up    = 0;    // 0.5
 // leave empty for none
 engrave_text  = "OXE 2026";
 // letter height (mm)
-engrave_size  = 7;    // 0.1
+engrave_size  = 6.5;  // 0.1
 // distance from the outer edges to the text (keep it past r_edge, and clear of the r corner)
 engrave_inset = 6;    // 0.1
 // how deep into the floor
@@ -113,9 +115,11 @@ assert(wall - tongue_t - clearance >= min_skirt,
        "Tongue + clearance leave the lid skirt too thin; increase wall or reduce tongue_t");
 assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps bump slopes <= 45 degrees)");
 assert(!bump || bump_l >= bump_w, "bump_l must be at least bump_w (bump_l = bump_w is a round dot)");
-assert(!bump || bump_spacing > bump_l + 2*clearance, "bump_spacing too small; dots would merge");
+assert(!bump || bump_gap > 2*clearance, "bump_gap too small; dimples would merge");
+assert(bump_arc >= 0, "bump_arc must be >= 0");
 assert(!bump || bump_z - bump_w/2 - clearance > min_bump_seam, "Bump too close to the seam; raise bump_z");
-assert(!bump || bump_z + bump_w/2 + clearance < overlap_h, "Bump above the tongue; lower bump_z or raise overlap_h");
+assert(!bump || bump_z + bump_arc + bump_w/2 + clearance < overlap_h,
+       "Bump above the tongue; lower bump_z / bump_arc or raise overlap_h");
 assert(!bump || wall - tongue_t - clearance - bump_h > min_skirt_groove,
        "Groove would leave the lid skirt too thin; lower bump_h");
 
@@ -242,15 +246,20 @@ module ridge_clip() {
         rbox2(inner_l + 2*e, inner_w + 2*e, inner_h + 2*e, ri + e, ri + e);
 }
 
-// Dot centers along a wall of length len: as many as fit bump_spacing apart
-// inside the end margins (at least one), centered on the wall.
+// Dots along a wall of length len, as [position, lift] pairs: as many as fit
+// bump_gap apart (edge to edge) inside the end margins (at least one),
+// centered on the wall. lift raises them along a cosine arch: 0 at the end
+// dots, bump_arc in the middle (a single dot gets the full bump_arc).
 function dot_positions(len) =
-    let(n = max(1, floor((len - 2*bump_margin) / bump_spacing) + 1))
-    [for (k = [0:n-1]) (k - (n-1)/2) * bump_spacing];
+    let(pitch = bump_l + bump_gap,
+        n = max(1, floor((len - 2*bump_margin) / pitch) + 1),
+        half = (n - 1)/2 * pitch)
+    [for (k = [0:n-1]) let(x = (k - (n-1)/2) * pitch)
+        [x, bump_arc * (n == 1 ? 1 : raised_cos(1 - abs(x)/half))]];
 
 // Snap dots on the outer face of the box tongue (g = 0), or the matching
 // dimples for the lid skirt (g = clearance). On the long walls (and optionally
-// the short walls); the count scales with wall length via bump_spacing.
+// the short walls); the count scales with wall length via bump_gap.
 module bumps(g) {
     z = seam_h + bump_z;
     fx = inner_l/2 + tongue_t;              // tongue outer faces (= cavity_outline(tongue_t))
@@ -258,12 +267,12 @@ module bumps(g) {
     along_x = long_x || bump_short;
     along_y = !long_x || bump_short;
     if (along_x)
-        for (m = [0, 1], x = dot_positions(inner_l)) mirror([0, m, 0])
-            translate([x, fy, z]) dot(g);
+        for (m = [0, 1], d = dot_positions(inner_l)) mirror([0, m, 0])
+            translate([d[0], fy, z + d[1]]) dot(g);
     if (along_y)
-        for (m = [0, 1], y = dot_positions(inner_w)) mirror([m, 0, 0])
+        for (m = [0, 1], d = dot_positions(inner_w)) mirror([m, 0, 0])
             rotate([0, 0, -90])
-                translate([-y, fx, z]) dot(g);
+                translate([-d[0], fx, z + d[1]]) dot(g);
 }
 
 // One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0.
