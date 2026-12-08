@@ -23,7 +23,9 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 ## Command line
 OpenSCAD: `~/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD` (2026 snapshot;
 user also has it on PATH). Use `--backend=manifold` (fast). Example:
-`OpenSCAD -o out.stl --backend=manifold -p rounded_box.json -P "test print" -D 'part="box"' rounded_box.scad`
+`OpenSCAD -o out.stl --export-format binstl --backend=manifold -p rounded_box.json -P "test print" -D 'part="box"' rounded_box.scad`
+Always export user-facing STLs as binary (`--export-format binstl`); ASCII only
+for scratch/verify (compare.py parses ASCII).
 Top-level variables are evaluated in order: define before use.
 
 ## Design as built
@@ -52,7 +54,12 @@ Top-level variables are evaluated in order: define before use.
   bump_h - clearance; rails tested at 0.5 (too stiff), 0.35 (chosen), 0.25.
   Dots at 0.35 not yet print-tested.
 - Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
-  the short side, so envelope bottom edges sit in the troughs.
+  the short side, so envelope bottom edges sit in the troughs. With ridge_up
+  > 0 they bend up the long walls: floor piece (linear_extrude), fillet piece
+  (rotate_extrude angle=90 of the same profile around the floor fillet axis),
+  wall piece (heightfield_solid, fading out over its top half); all clipped by
+  ridge_clip() (cavity grown by e). ridge_up = 0 -> floor only (the default;
+  climbing ridges were tried 2026-12-06 and the user preferred floor-only).
 - Engraving: engrave_text in a bottom corner, mirrored to read correctly when
   flipped. `part="inlay"` exports the matching filler (same coordinates) for
   a second filament; F5 preview shows it in red.

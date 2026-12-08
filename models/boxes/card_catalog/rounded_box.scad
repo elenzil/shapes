@@ -41,7 +41,7 @@ bump_l       = 2;    // 0.1
 // dot center height above the outside seam
 bump_z       = 2;    // 0.1
 // distance between dot centers along a wall; bigger boxes get more dots
-bump_spacing = 9;    // 0.5
+bump_spacing = 5;    // 0.5
 // keep dots at least this far from each end of a wall (corners don't flex)
 bump_margin  = 15;   // 0.5
 // also put dots on the short walls
@@ -53,6 +53,8 @@ ridges      = true;
 ridge_h     = 0.5;  // 0.1
 // wavelength: distance from one peak to the next (mm); ridges run parallel to the short side
 ridge_pitch = 5;    // 0.1
+// how far up the long walls the ridges climb, measured from the floor (0 = floor only)
+ridge_up    = 0;    // 0.5
 
 /* [Bottom engraving] */
 // leave empty for none
@@ -104,6 +106,8 @@ assert(H >= 2*r_edge, "Box too short for this edge radius");
 assert(inner_h >= 2*ri, "Inside too short for this radius");
 assert(seam_h >= floor_t + ri, "lid_h + overlap_h too tall for this box");
 assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's tongue");
+assert(!ridges || ridge_up == 0 || ridge_up >= ri + 1,
+       "ridge_up must be 0 (floor only) or at least 1 mm above the floor fillet (ri)");
 assert(engrave_depth < floor_t, "Engraving would cut through the floor");
 assert(wall - tongue_t - clearance >= min_skirt,
        "Tongue + clearance leave the lid skirt too thin; increase wall or reduce tongue_t");
@@ -190,25 +194,52 @@ module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
 
 // Sine-wave ridges on the inside floor, running parallel to the short side
 // of the box, so envelope bottom edges settle into the troughs. A trough
-// sits at the center so the pattern is symmetric. Clipped to the cavity so
-// the ridges follow the rounded floor edges.
+// sits at the center so the pattern is symmetric. With ridge_up > 0 each
+// ridge bends around the floor fillet and climbs the long walls, fading out
+// at ridge_up above the floor.
 module floor_ridges() {
     long  = max(inner_l, inner_w);
     short = min(inner_l, inner_w);
     n     = ceil(long / (ridge_pitch / wave_steps));
-    prof  = concat(
-        [[-long/2, -overcut]],
-        [for (i = [0:n]) let(x = -long/2 + i*long/n)
-            [x, ridge_h * raised_cos(2 * x / ridge_pitch)]],
-        [[long/2, -overcut]]);
+    xs    = [for (i = [0:n]) -long/2 + i*long/n];
+    rh    = function(x) ridge_h * raised_cos(2 * x / ridge_pitch);
+    up    = ridge_up > 0;
+    run   = up ? short - 2*ri : short + overcut;   // floor run (between the fillets)
+    wl    = ridge_up - ri;                         // climb on the vertical wall
+    tp    = wl / 2;                                // ...fading out over its top half
+    nw    = max(4, ceil(wl / (ridge_pitch / wave_steps)));
+    vs    = [for (j = [0:nw]) wl * j / nw];
+    fade  = function(v) v <= wl - tp ? 1 : 1 - raised_cos((v - (wl - tp)) / tp);
     intersection() {
-        translate([0, 0, -e]) cavity();
-        translate([0, 0, floor_t])
-            rotate([0, 0, long_x ? 0 : 90])
-                rotate([90, 0, 0])
-                    linear_extrude(short + overcut, center = true)
-                        polygon(prof);
+        ridge_clip();
+        rotate([0, 0, long_x ? 0 : 90]) union() {
+            // floor: the wave profile, extruded across the flat floor
+            translate([0, 0, floor_t]) rotate([90, 0, 0])
+                linear_extrude(run, center = true)
+                    polygon(concat([[-long/2, -overcut]], [for (x = xs) [x, rh(x)]],
+                                   [[long/2, -overcut]]));
+            if (up) for (m = [0, 1]) mirror([0, m, 0]) {
+                // fillet: the same profile swept 90 degrees around the cavity's
+                // bottom-edge fillet (axis along X; local X -> down, Y -> wall)
+                translate([0, short/2 - ri, floor_t + ri])
+                    multmatrix([[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0]])
+                        rotate_extrude(angle = 90)
+                            polygon(concat([for (x = xs) [ri - rh(x), x]],
+                                           [[ri + overcut, long/2], [ri + overcut, -long/2]]));
+                // wall: climbs to ridge_up above the floor, fading out smoothly
+                translate([0, short/2, floor_t + ri]) mirror([0, 1, 0])
+                    heightfield_solid(xs, vs, [for (x = xs) [for (v = vs) rh(x) * fade(v)]],
+                                      -overcut);
+            }
+        }
     }
+}
+
+// Clip for the ridges: the cavity grown by e, so ridge pieces that lie on the
+// cavity surface fuse with it and anything poking into the walls is trimmed.
+module ridge_clip() {
+    translate([0, 0, floor_t - e])
+        rbox2(inner_l + 2*e, inner_w + 2*e, inner_h + 2*e, ri + e, ri + e);
 }
 
 // Dot centers along a wall of length len: as many as fit bump_spacing apart
