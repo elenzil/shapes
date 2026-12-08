@@ -27,6 +27,9 @@ user also has it on PATH). Use `--backend=manifold` (fast). Example:
 `OpenSCAD -o out.stl --export-format binstl --backend=manifold -p rounded_box.json -P "test print" -D 'part="box"' rounded_box.scad`
 Always export user-facing STLs as binary (`--export-format binstl`); ASCII only
 for scratch/verify (compare.py parses ASCII).
+Export user-facing prints as three separate STLs - `<name>_box.stl`,
+`<name>_lid.stl`, `<name>_inlay.stl` - never the combined "both" (the lid
+gets ironing for the signature; the ridged box must not).
 Top-level variables are evaluated in order: define before use.
 
 ## Design as built
@@ -68,9 +71,14 @@ Top-level variables are evaluated in order: define before use.
   wall piece (heightfield_solid, fading out over its top half); all clipped by
   ridge_clip() (cavity grown by e). ridge_up = 0 -> floor only (the default;
   climbing ridges were tried 2026-12-06 and the user preferred floor-only).
-- Engraving: engrave_text in a bottom corner, mirrored to read correctly when
-  flipped. `part="inlay"` exports the matching filler (same coordinates) for
-  a second filament; F5 preview shows it in red.
+- Engraving (moved 2026-12-07 from the box bottom, where the textured plate
+  forced big text; no going back): engrave_text cut engrave_depth into the
+  lid's INSIDE ceiling, bottom-right corner looking into the lid, engrave_inset
+  from the inside walls, size 5. Built in print coordinates (lid upside down,
+  ceiling face at z = floor_t, an up-facing top surface - ironing helps), so
+  no mirroring. `part="inlay"` exports the filler aligned with the lid-only
+  part (lid_print at the origin); load lid + inlay together.
+  F5 preview shows it in red.
 - `part` = both | box | lid | assembled | inlay (asserted). Lid prints upside
   down; in "both" it sits beside the box's long side.
 - Quality: `smooth` ($fn) and `wave_steps` (points per cosine wave, ridges and

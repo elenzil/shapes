@@ -58,20 +58,21 @@ ridge_pitch = 5;    // 0.1
 // how far up the long walls the ridges climb, measured from the floor (0 = floor only)
 ridge_up    = 0;    // 0.5
 
-/* [Bottom engraving] */
+/* [Lid engraving - signature on the inside ceiling of the lid] */
 // leave empty for none
 engrave_text  = "OXE 2026";
 // letter height (mm)
-engrave_size  = 6.5;  // 0.1
-// distance from the outer edges to the text (keep it past r_edge, and clear of the r corner)
-engrave_inset = 6;    // 0.1
-// how deep into the floor
+engrave_size  = 5;    // 0.1
+// distance from the inside walls to the text (keep it clear of the ceiling fillet)
+engrave_inset = 5;    // 0.1
+// how deep into the lid ceiling
 engrave_depth = 0.6;  // 0.05
 engrave_font  = "Liberation Sans:style=Bold";
 
 /* [Output] */
-// inlay = solid filler for the engraved text, same coordinates as box/both,
-// for printing the signature in a second colour
+// inlay = solid filler for the engraved text, in the same place as the lid
+// part (load lid + inlay together), for a second colour. Export box, lid and
+// inlay separately: the lid wants ironing, the ridged box doesn't
 part = "both"; // [both, box, lid, assembled, inlay]
 // spacing between parts on the bed
 gap  = 10;     // 0.5
@@ -110,7 +111,7 @@ assert(seam_h >= floor_t + ri, "lid_h + overlap_h too tall for this box");
 assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's tongue");
 assert(!ridges || ridge_up == 0 || ridge_up >= ri + 1,
        "ridge_up must be 0 (floor only) or at least 1 mm above the floor fillet (ri)");
-assert(engrave_depth < floor_t, "Engraving would cut through the floor");
+assert(engrave_depth < floor_t, "Engraving would cut through the lid ceiling");
 assert(wall - tongue_t - clearance >= min_skirt,
        "Tongue + clearance leave the lid skirt too thin; increase wall or reduce tongue_t");
 assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps bump slopes <= 45 degrees)");
@@ -296,30 +297,31 @@ module dot(g) {
     heightfield_solid(xs, vs, hs, -bump_back);
 }
 
-// 2D text for the bottom engraving, in the bottom-right corner as seen when
-// the box is turned over: laid out in that upside-down view, then mirrored
-// into model coordinates.
+// 2D text for the lid engraving, in print coordinates (lid upside down on the
+// bed): bottom-right corner of the inside ceiling as seen looking down into
+// the lid, which is also how it is seen when the lid is held open side up.
 module engrave_2d() {
-    mirror([1, 0, 0])
-        translate([L/2 - engrave_inset, -W/2 + engrave_inset])
-            text(engrave_text, size = engrave_size, font = engrave_font,
-                 halign = "right", valign = "bottom");
+    translate([inner_l/2 - engrave_inset, -inner_w/2 + engrave_inset])
+        text(engrave_text, size = engrave_size, font = engrave_font,
+             halign = "right", valign = "bottom");
 }
 
-// Text cut into the outside bottom
+// Text cut down into the inside ceiling (print coordinates; the ceiling's
+// inner face is at z = floor_t)
 module engraving() {
     if (engrave_text != "")
-        translate([0, 0, -e])
+        translate([0, 0, floor_t - engrave_depth])
             linear_extrude(engrave_depth + e)
                 engrave_2d();
 }
 
 // Positive filler for the engraving: exactly fills the text cavity
-// (z = 0 to engrave_depth), for a second filament.
+// (z = floor_t - engrave_depth to floor_t), for a second filament.
 module inlay() {
     if (engrave_text != "")
-        linear_extrude(engrave_depth)
-            engrave_2d();
+        translate([0, 0, floor_t - engrave_depth])
+            linear_extrude(engrave_depth)
+                engrave_2d();
 }
 
 
@@ -338,7 +340,6 @@ module box() {
                         square([2*L, 2*W], center = true);
                         cavity_outline(tongue_t);
                     }
-            engraving();
         }
         if (ridges) floor_ridges();
         if (bump) bumps(0);
@@ -360,9 +361,19 @@ module lid() {
     }
 }
 
-// Lid flipped top-down for printing, sitting on z = 0
+// Lid flipped top-down for printing, sitting on z = 0, with the signature
+// cut into its inside ceiling
 module lid_print() {
-    translate([0, 0, H]) rotate([180, 0, 0]) lid();
+    difference() {
+        translate([0, 0, H]) rotate([180, 0, 0]) lid();
+        engraving();
+    }
+}
+
+// Where the lid sits in "both": beside the box's long side, for a squarer
+// footprint
+module lid_place() {
+    translate(long_x ? [0, W + gap, 0] : [L + gap, 0, 0]) children();
 }
 
 // In F5 preview, show the inlay in place (red) so the colour layout is
@@ -372,13 +383,18 @@ module preview_inlay() { if ($preview) color("red") inlay(); }
 
 // =================================================================== dispatch
 
-if (part == "box") { box(); preview_inlay(); }
-else if (part == "lid") lid_print();
+if (part == "box") box();
+else if (part == "lid") { lid_print(); preview_inlay(); }
 else if (part == "inlay") inlay();
-else if (part == "assembled") { box(); preview_inlay(); color("orange", 0.6) lid(); }
+else if (part == "assembled") {
+    box();
+    color("orange", 0.6)
+        difference() {
+            lid();
+            translate([0, 0, H]) rotate([180, 0, 0]) engraving();
+        }
+}
 else {
     box();
-    preview_inlay();
-    // put the lid beside the box's long side, for a squarer footprint
-    translate(long_x ? [0, W + gap, 0] : [L + gap, 0, 0]) lid_print();
+    lid_place() { lid_print(); preview_inlay(); }
 }
