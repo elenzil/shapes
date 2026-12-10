@@ -14,8 +14,11 @@ wall      = 2.4;  // 0.1
 floor_t   = 2;    // 0.1
 // outer radius of the vertical (wall) corners
 r         = 4;    // 0.1
-// outer radius of the top/bottom edges (bed side when printing)
+// size of the top/bottom edge round or bevel (bed side when printing)
 r_edge    = 1.5;  // 0.1
+// 45-degree bevel (size r_edge) on the top/bottom edges instead of a round:
+// no near-flat overhang at the bed, and it hides elephant's foot
+bevel     = true;
 
 /* [Lid] */
 // closed height minus box height (box piece = H - lid_h tall)
@@ -35,9 +38,9 @@ bump         = true;
 // how far each dot sticks out from the tongue (overlap with skirt = bump_h - clearance)
 bump_h       = 0.6;  // 0.05
 // dot size up/down the wall (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
-bump_w       = 3;    // 0.1
+bump_w       = 3.5;  // 0.1
 // dot size along the wall; = bump_w for round dots, longer for ovals / short bars
-bump_l       = 3;    // 0.1
+bump_l       = 3.5;  // 0.1
 // dot center height above the outside seam (for the end dots of a wall)
 bump_z       = 5;    // 0.1
 // dots rise along a cosine arch: the middle of each wall is this much higher than the ends
@@ -50,7 +53,7 @@ bump_margin  = 15;   // 0.5
 bump_short   = false;
 
 /* [Floor ridges - keep envelopes from sliding] */
-ridges      = true;
+ridges      = false;
 // peak-to-trough height (mm)
 ridge_h     = 0.5;  // 0.1
 // wavelength: distance from one peak to the next (mm); ridges run parallel to the short side
@@ -139,6 +142,15 @@ module rrect(l, w, rr) {
 // Solid box (z from 0 to h) with plan-view corner radius rc and top/bottom
 // edge radius re: hull of 8 torus-like corner rings, each rc wide in plan and
 // re in section. rc == re gives spheres, i.e. fully rounded edges.
+// Rounded-corner box (plan corner radius rc) with its top and bottom edges
+// cut by a 45-degree bevel of size c; the bevel wraps the corners as a cone.
+module bbox(l, w, h, rc, c) {
+    hull() {
+        translate([0, 0, c]) linear_extrude(h - 2*c) rrect(l, w, rc);
+        linear_extrude(h) rrect(l - 2*c, w - 2*c, rc - c);
+    }
+}
+
 module rbox2(l, w, h, rc, re) {
     hull()
         for (x = [-1, 1], y = [-1, 1], z = [re, h - re])
@@ -186,7 +198,7 @@ module above(z) { translate([-L, -W, z])  cube([2*L, 2*W, H]); }
 
 // ================================================================ base solids
 
-module outer()  { rbox2(L, W, H, r, r_edge); }
+module outer()  { if (bevel) bbox(L, W, H, r, r_edge); else rbox2(L, W, H, r, r_edge); }
 module cavity() { translate([0, 0, floor_t]) rbox2(inner_l, inner_w, inner_h, ri, ri); }
 module shell()  { difference() { outer(); cavity(); } }
 

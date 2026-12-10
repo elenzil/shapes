@@ -39,7 +39,10 @@ Top-level variables are evaluated in order: define before use.
 - Outer solid = rbox2: hull of 8 torus-like corner rings. Vertical corners
   radius r (4); top/bottom edges r_edge (1.5) - small, to avoid bed-side
   overhang curl and let a brim attach at the edge (4 mm bed-side rounding
-  curled/lifted). Cavity = rbox2 with ri = max(r - wall, min_ri) everywhere.
+  curled/lifted). bevel = true (default since 2026-12-08) swaps
+  the top/bottom rounds for 45-degree bevels of size r_edge (bbox(): hull of
+  two rounded-rect slabs; the bevel is a cone at the corners) - no near-flat
+  overhang at the bed, hides elephant's foot. Cavity = rbox2 with ri = max(r - wall, min_ri) everywhere.
 - Shell split into box (top of tongue at body_h = H - lid_h) and lid.
 - Joint (contents only touch the box): box's top overlap_h of wall thinned on
   the OUTSIDE -> tongue, tongue_t thick, inner face flush with the cavity. Lid
@@ -62,8 +65,12 @@ Top-level variables are evaluated in order: define before use.
   edge; pitch = bump_l + bump_gap, replaced bump_spacing), bump_z 5, and
   bump_arc 7: dots rise along a raised-cosine arch, ends at bump_z, wall middle
   bump_arc higher. Intended: the middle dots start rubbing ~bump_arc earlier
-  as the lid goes on - a bit of tactile feedback before the full click. Test print uses bump_z 3, arc 1
-  (its 6 mm overlap can't fit more).
+  as the lid goes on - a bit of tactile feedback before the full click. Test print (inner_h 23, overlap_h 15)
+  uses the same bump_z 5 / arc 7, so it tests the real arch.
+  2026-12-09: test print at bump_h 1.0 on wall 2.8 (0.8 overlap) clicked but
+  the lid was a hassle to remove; back to wall 2.4, bump_h 0.6 (0.4 overlap),
+  dots 3.5 mm (gentler slopes). Small test walls are much stiffer than the
+  140 mm walls, so judge release force on the short full, not the test print.
 - Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
   the short side, so envelope bottom edges sit in the troughs. With ridge_up
   > 0 they bend up the long walls: floor piece (linear_extrude), fillet piece
@@ -71,6 +78,7 @@ Top-level variables are evaluated in order: define before use.
   wall piece (heightfield_solid, fading out over its top half); all clipped by
   ridge_clip() (cavity grown by e). ridge_up = 0 -> floor only (the default;
   climbing ridges were tried 2026-12-06 and the user preferred floor-only).
+  2026-12-09: ridges turned off (ridges = false) in the defaults and all presets.
 - Engraving (moved 2026-12-07 from the box bottom, where the textured plate
   forced big text; no going back): engrave_text cut engrave_depth into the
   lid's INSIDE ceiling, bottom-right corner looking into the lid, engrave_inset
