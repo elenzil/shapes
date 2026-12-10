@@ -35,12 +35,16 @@ min_skirt = 0.8;  // 0.05
 /* [Snap dots - click when the lid seats] */
 // dots on the box tongue + matching dimples in the lid skirt
 bump         = true;
-// how far each dot sticks out from the tongue (overlap with skirt = bump_h - clearance)
-bump_h       = 0.6;  // 0.05
-// dot size up/down the wall (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
-bump_w       = 3.5;  // 0.1
-// dot size along the wall; = bump_w for round dots, longer for ovals / short bars
-bump_l       = 3.5;  // 0.1
+// how far the middle dots stick out from the tongue (overlap with skirt = bump_h - clearance)
+bump_h       = 0.7;  // 0.05
+// middle dot size up/down the wall (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
+bump_w       = 4;    // 0.1
+// middle dot size along the wall; = bump_w for round dots, longer for ovals / short bars
+bump_l       = 4;    // 0.1
+// size of the end dots relative to the middle ones (height and diameter), fading
+// along the same cosine as the arch; 1 = all the same. Small dots at the stiff
+// corners keep the lid easy to pull off.
+bump_fade    = 0.6;  // 0.05
 // dot center height above the outside seam (for the end dots of a wall)
 bump_z       = 5;    // 0.1
 // dots rise along a cosine arch: the middle of each wall is this much higher than the ends
@@ -121,6 +125,7 @@ assert(!bump || bump_w >= PI*bump_h, "bump_w must be at least pi*bump_h (keeps b
 assert(!bump || bump_l >= bump_w, "bump_l must be at least bump_w (bump_l = bump_w is a round dot)");
 assert(!bump || bump_gap > 2*clearance, "bump_gap too small; dimples would merge");
 assert(bump_arc >= 0, "bump_arc must be >= 0");
+assert(bump_fade > 0 && bump_fade <= 1, "bump_fade must be in (0, 1]");
 assert(!bump || bump_z - bump_w/2 - clearance > min_bump_seam, "Bump too close to the seam; raise bump_z");
 assert(!bump || bump_z + bump_arc + bump_w/2 + clearance < overlap_h,
        "Bump above the tongue; lower bump_z / bump_arc or raise overlap_h");
@@ -259,16 +264,19 @@ module ridge_clip() {
         rbox2(inner_l + 2*e, inner_w + 2*e, inner_h + 2*e, ri + e, ri + e);
 }
 
-// Dots along a wall of length len, as [position, lift] pairs: as many as fit
-// bump_gap apart (edge to edge) inside the end margins (at least one),
-// centered on the wall. lift raises them along a cosine arch: 0 at the end
-// dots, bump_arc in the middle (a single dot gets the full bump_arc).
+// Dots along a wall of length len, as [position, lift, scale] triples: an odd
+// number (so one sits on the crest) spaced bump_l + bump_gap apart inside the
+// end margins (at least one), centered on the wall. With t = 0 at the end dots
+// and 1 in the middle (raised cosine): lift = bump_arc * t raises them along
+// an arch, scale = bump_fade .. 1 grows them toward the crest.
 function dot_positions(len) =
     let(pitch = bump_l + bump_gap,
-        n = max(1, floor((len - 2*bump_margin) / pitch) + 1),
+        nf = max(1, floor((len - 2*bump_margin) / pitch) + 1),
+        n = nf % 2 == 1 ? nf : nf - 1,
         half = (n - 1)/2 * pitch)
-    [for (k = [0:n-1]) let(x = (k - (n-1)/2) * pitch)
-        [x, bump_arc * (n == 1 ? 1 : raised_cos(1 - abs(x)/half))]];
+    [for (k = [0:n-1]) let(x = (k - (n-1)/2) * pitch,
+                           t = n == 1 ? 1 : raised_cos(1 - abs(x)/half))
+        [x, bump_arc * t, bump_fade + (1 - bump_fade) * t]];
 
 // Snap dots on the outer face of the box tongue (g = 0), or the matching
 // dimples for the lid skirt (g = clearance). On the long walls (and optionally
@@ -281,11 +289,11 @@ module bumps(g) {
     along_y = !long_x || bump_short;
     if (along_x)
         for (m = [0, 1], d = dot_positions(inner_l)) mirror([0, m, 0])
-            translate([d[0], fy, z + d[1]]) dot(g);
+            translate([d[0], fy, z + d[1]]) dot(g, d[2]);
     if (along_y)
         for (m = [0, 1], d = dot_positions(inner_w)) mirror([m, 0, 0])
             rotate([0, 0, -90])
-                translate([-d[0], fx, z + d[1]]) dot(g);
+                translate([-d[0], fx, z + d[1]]) dot(g, d[2]);
 }
 
 // One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0.
@@ -294,10 +302,11 @@ module bumps(g) {
 // R = bump_w / 2. Zero slope at the rim (smooth blend into the wall) and at
 // the top; steepest slope pi*h/w (<= 45 deg, prints without support).
 // For the dimple (g > 0) the same dome is lifted by g and grown by g, so it
-// keeps ~g clearance and blends into the skirt face.
-module dot(g) {
-    R  = bump_w/2 + g;
-    hl = (bump_l - bump_w)/2;          // half length of the center line
+// keeps ~g clearance and blends into the skirt face. s scales the dot
+// (height, width and length together, so the slopes stay the same).
+module dot(g, s = 1) {
+    R  = s*bump_w/2 + g;
+    hl = s*(bump_l - bump_w)/2;        // half length of the center line
     xe = hl + R;                       // half extent along X
     nv = wave_steps;                   // samples across (the dome is one wave)
     nx = max(nv, ceil(2*xe / (2*R) * nv));
@@ -305,7 +314,7 @@ module dot(g) {
     vs = [for (j = [0:nv]) -R + 2*R*j/nv];
     dome = function(x, v) let(dx = max(0, abs(x) - hl), d = sqrt(dx*dx + v*v))
         1 - raised_cos(min(1, d / R));
-    hs = [for (x = xs) [for (v = vs) g + bump_h * dome(x, v)]];
+    hs = [for (x = xs) [for (v = vs) g + s*bump_h * dome(x, v)]];
     heightfield_solid(xs, vs, hs, -bump_back);
 }
 

@@ -71,6 +71,12 @@ Top-level variables are evaluated in order: define before use.
   the lid was a hassle to remove; back to wall 2.4, bump_h 0.6 (0.4 overlap),
   dots 3.5 mm (gentler slopes). Small test walls are much stiffer than the
   140 mm walls, so judge release force on the short full, not the test print.
+  Then bump_fade (2026-12-09): dots scale (height and diameter together, so
+  slopes stay put) from bump_fade at the wall ends to 1 at the crest, on the
+  same raised cosine as the arch - small dots at the stiff corners, big ones
+  in the flexible middle. Middle 4 mm x 0.7 (0.5 overlap), ends x0.6
+  (0.42 tall, ~0.2 overlap). Dot count forced odd so one sits on the crest
+  (full: 13 per long wall; test print: 5, with bump_margin 5).
 - Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
   the short side, so envelope bottom edges sit in the troughs. With ridge_up
   > 0 they bend up the long walls: floor piece (linear_extrude), fillet piece
