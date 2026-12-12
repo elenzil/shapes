@@ -9,10 +9,22 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 - `rounded_box.json` - Customizer presets: "resistor cards" (the real box,
   140 x 91 x 140 inside), "short full" (same footprint and full 20 mm joint,
   inside height cut to 24 - cheap full-size fit test) and "test print"
-  (45 x 20 x 11 inside, for quick fit tests). Every preset lists every parameter; keep them complete when adding
-  or renaming parameters (renames break preset keys - migrate them).
+  (45 x 20 x 23 inside, for quick fit tests). This JSON is the single list of
+  presets - export_all.sh reads it. Every preset lists every parameter; keep
+  them complete when adding or renaming parameters (renames break preset
+  keys - migrate them).
+- `export_all.sh [outdir] [format]` - exports box/lid/inlay (binary STL) for
+  every preset in the JSON, named from the preset: "short full" ->
+  `short_full_box.stl` etc. Fails loudly on any WARNING/ERROR and lists stray
+  STLs no preset makes. Takes ~3 s.
+- `make_dividers.py [--preset P] [--count N] [--seed S] [--no-stl]` - divider
+  cards with randomly packed round holes, written to `cards/` as standalone
+  .scad (tracked in git: the record of each card) + .stl (ignored). Names:
+  `card_<w>_<h>_<t>_<seed>_<n>`, numbers as mm with 'p' for the decimal point
+  (`card_88mm_135mm_0p8mm_01234_2`). Pure Python (no numpy - user prefers
+  not to install it). Never overwrites.
 - `scratch/` (gitignored) - renders, test exports, and `scratch/verify/`:
-  `export.sh <dir>` exports box/lid/inlay for both presets;
+  `export.sh <dir>` = export_all.sh into <dir> as ASCII (all presets);
   `compare.py <dirA> <dirB>` reports identical / metrics / boolean
   symmetric-difference volume. Use it to prove refactors don't change output.
 - STL/3MF exports are gitignored.
@@ -29,74 +41,96 @@ Always export user-facing STLs as binary (`--export-format binstl`); ASCII only
 for scratch/verify (compare.py parses ASCII).
 Export user-facing prints as three separate STLs - `<name>_box.stl`,
 `<name>_lid.stl`, `<name>_inlay.stl` - never the combined "both" (the lid
-gets ironing for the signature; the ridged box must not).
+gets ironing for the signature; the box doesn't need it).
+**After ANY change to rounded_box.scad or rounded_box.json, run
+`./export_all.sh`** - every preset, not just the one about to be printed.
+(2026-12-11: the full-size STLs sat stale through four model changes because
+only the preset being printed was re-exported, and the others were only
+build-checked into scratch - which looked like an export but wasn't.)
 Top-level variables are evaluated in order: define before use.
 
 ## Design as built
-- User sets INSIDE dimensions (inner_l, inner_w, inner_h). Outer = inner +
-  2*wall (sides) and + 2*floor_t (height). `long_x` = which way is long; it
-  drives ridge direction, which walls get bumps, and the bed layout.
-- Outer solid = rbox2: hull of 8 torus-like corner rings. Vertical corners
-  radius r (4); top/bottom edges r_edge (1.5) - small, to avoid bed-side
-  overhang curl and let a brim attach at the edge (4 mm bed-side rounding
-  curled/lifted). bevel = true (default since 2026-12-08) swaps
-  the top/bottom rounds for 45-degree bevels of size r_edge (bbox(): hull of
-  two rounded-rect slabs; the bevel is a cone at the corners) - no near-flat
-  overhang at the bed, hides elephant's foot. Cavity = rbox2 with ri = max(r - wall, min_ri) everywhere.
-- Shell split into box (top of tongue at body_h = H - lid_h) and lid.
-- Joint (contents only touch the box): box's top overlap_h of wall thinned on
-  the OUTSIDE -> tongue, tongue_t thick, inner face flush with the cavity. Lid
-  wall thinned on the INSIDE -> skirt = wall - tongue_t - clearance (asserted
-  >= min_skirt). All clearance comes from the skirt. Outside seam at
-  seam_h = body_h - overlap_h; lid seats on the box's shoulder there.
-  `cavity_outline(d)` gives the tongue face (d = tongue_t) and skirt face
-  (d = tongue_t + clearance).
-- Snap detent = dots (2026-12-06; were long rails): cosine domes on the
-  tongue's outer face near the seam, matching dimples in the skirt (same dome
-  lifted/grown by clearance). bump_w = size up the wall, bump_l = size along it
-  (= bump_w -> round; longer -> oval/bar). Count scales with wall length:
-  dot_positions() fits as many as possible bump_spacing apart inside
-  bump_margin from each end (min 1, centered). Long walls only unless
-  bump_short. Built with heightfield_solid(). Click stiffness ~ overlap =
-  bump_h - clearance; rails tested at 0.5 (too stiff), 0.35 (chosen), 0.25.
-  Dots: 2 mm dots at 0.35 printed on the test box (2026-12-07); then 4 mm at
-  0.4 on the short full print - fit great but the click was nil. Now (2026-12-07):
-  3 mm dots, bump_h 0.6 (skirt behind a dimple = 0.6 mm), bump_gap 4 (edge to
-  edge; pitch = bump_l + bump_gap, replaced bump_spacing), bump_z 5, and
-  bump_arc 7: dots rise along a raised-cosine arch, ends at bump_z, wall middle
-  bump_arc higher. Intended: the middle dots start rubbing ~bump_arc earlier
-  as the lid goes on - a bit of tactile feedback before the full click. Test print (inner_h 23, overlap_h 15)
-  uses the same bump_z 5 / arc 7, so it tests the real arch.
-  2026-12-09: test print at bump_h 1.0 on wall 2.8 (0.8 overlap) clicked but
-  the lid was a hassle to remove; back to wall 2.4, bump_h 0.6 (0.4 overlap),
-  dots 3.5 mm (gentler slopes). Small test walls are much stiffer than the
-  140 mm walls, so judge release force on the short full, not the test print.
-  Then bump_fade (2026-12-09): dots scale (height and diameter together, so
-  slopes stay put) from bump_fade at the wall ends to 1 at the crest, on the
-  same raised cosine as the arch - small dots at the stiff corners, big ones
-  in the flexible middle. Middle 4 mm x 0.7 (0.5 overlap), ends x0.6
-  (0.42 tall, ~0.2 overlap). Dot count forced odd so one sits on the crest
-  (full: 13 per long wall; test print: 5, with bump_margin 5).
-- Floor ridges: raised-cosine wave (ridge_h, ridge_pitch) running parallel to
-  the short side, so envelope bottom edges sit in the troughs. With ridge_up
-  > 0 they bend up the long walls: floor piece (linear_extrude), fillet piece
-  (rotate_extrude angle=90 of the same profile around the floor fillet axis),
-  wall piece (heightfield_solid, fading out over its top half); all clipped by
-  ridge_clip() (cavity grown by e). ridge_up = 0 -> floor only (the default;
-  climbing ridges were tried 2026-12-06 and the user preferred floor-only).
-  2026-12-09: ridges turned off (ridges = false) in the defaults and all presets.
-- Engraving (moved 2026-12-07 from the box bottom, where the textured plate
-  forced big text; no going back): engrave_text cut engrave_depth into the
-  lid's INSIDE ceiling, bottom-right corner looking into the lid, engrave_inset
-  from the inside walls, size 5. Built in print coordinates (lid upside down,
-  ceiling face at z = floor_t, an up-facing top surface - ironing helps), so
-  no mirroring. `part="inlay"` exports the filler aligned with the lid-only
-  part (lid_print at the origin); load lid + inlay together.
-  F5 preview shows it in red.
-- `part` = both | box | lid | assembled | inlay (asserted). Lid prints upside
+- Inputs are INSIDE dimensions (inner_l, inner_w, inner_h) plus lip_t,
+  clearance, floor_t, r_in (inside corner/edge radius) and r_edge (bevel).
+  Derived: wall = 2*lip_t + clearance, outer corner r = r_in + wall,
+  outer = inner + 2*wall (sides) and + 2*floor_t (height). `long_x` = which
+  way is long; it picks the walls that get dots and the bed layout.
+- Terms: LIP = the box's thinned upper wall (inside flush with the cavity);
+  SKIRT = the lid's thinned lower wall that slides over it. Both are lip_t
+  thick - equal by construction, for looks (user requirement, 2026-12-11).
+- Outer solid = bevel_box(): hull of two rounded-rect slabs, giving 45-degree
+  bevels of size r_edge on the top/bottom (bed-side) edges - no near-flat
+  overhang at the bed, hides elephant's foot. (History: 4 mm rounds curled;
+  1.5 mm rounds were better; bevels since 2026-12-08; round option deleted.)
+  Cavity = round_box(): hull of 8 spheres, radius r_in.
+- Shell split into box (top of lip at body_h = H - lid_h) and lid. Box's top
+  overlap_h of wall is cut back on the OUTSIDE to the lip; lid wall cut back
+  on the INSIDE to the skirt. Outside seam at seam_h = body_h - overlap_h,
+  where the lid seats on the box's shoulder. `cavity_outline(d)` gives the
+  lip face (d = lip_t) and skirt face (d = lip_t + clearance).
+- Snap dots: cosine domes on the lip's outer face (long walls only), matching
+  dimples in the skirt (same dome lifted/grown by clearance). bump_d =
+  diameter, bump_h = height; click ~ overlap = bump_h - clearance. Odd count
+  (one on the crest), pitch bump_d + bump_gap, inside bump_margin from each
+  end. Arch: centers rise along a raised cosine from bump_z (ends, above the
+  seam) to bump_z + bump_arc (crest) - intended: the crest dots start rubbing
+  early, tactile feedback before the click. Fade: dots scale (height and
+  diameter together, slopes unchanged) from bump_fade at the ends to 1 at the
+  crest - small dots at the stiff corners, big ones in the flexible middle.
+  Built with heightfield_solid(); dot_steps points across each way.
+- Detent history (overlap = bump_h - clearance): rails 0.3 too stiff, 0.15
+  chosen; dots 2 mm @0.15 and 4 mm @0.2 did ~nothing; 3.5 mm @0.8 on a 1.6
+  skirt (test print) was a hassle to remove; now 4 mm x 0.7 crest (0.5) fading
+  to x0.6 at the ends (~0.2). Test-print walls (45 mm) are much stiffer than
+  140 mm walls - judge release force on the short full. 2026-12-11: dots and
+  dimples showed through a 1.0 lip and a 0.5 skirt-behind-dimple (also judged
+  insufficient at 1.6 skirt), so lip = skirt = 1.7 (wall 3.6), 1.0 behind the
+  crest dimple; min_skirt_groove (0.8) guards it. Stiffer walls -> firmer
+  click; if it's a hassle, lower bump_h.
+- Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
+  bottom-right corner looking into the lid, engrave_inset from the inside
+  walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate
+  forced big text; no going back). Built in print coordinates (lid upside
+  down, ceiling face at z = floor_t, an up-facing top surface - ironing
+  helps), so no mirroring. `part="inlay"` is aligned with the lid part; load
+  lid + inlay together. F5 preview shows it in red.
+- Divider cards: (inner_w - divider_gap_w) x (inner_h - divider_gap_h) x
+  divider_t (88 x 135 x 0.8 for resistor cards; taller than the box piece on
+  purpose - they stand up under the lid like catalog tabs), corners r_in so
+  the bottom ones sit in the floor fillet; print flat. Holes, by
+  make_dividers.py: greedily the largest hole that fits anywhere, capped at
+  hole_max_frac * min(card w, h) - now 1 (= no cap: the first hole is the
+  full card width minus margins; 0.4 and 0.6 were tried 2026-12-12) (was: one huge first hole of
+  min(card) - 2*hole_edge; user wanted it smaller, 2026-12-12); capped holes
+  go at a random spot among all that fit (hole_edge 4 from the
+  card edges, hole_gap 1.5 between holes), random among near-ties (grid search
+  at 0.25 mm + hill-climb refine), until nothing >= hole_min_d (3) fits.
+  Wheels (2026-12-12): each hole gets n spokes (spoke_w 1.5; 1 and 2 also tried) from the rim to an
+  inner ring; n = largest prime with arc between spoke edges at the rim >=
+  spoke_gap (10; 3 tried first): n <= 2*pi*r / (spoke_gap + spoke_w). The inner ring (spoke_w
+  thick, user wants it no thicker than the spokes) has outer radius
+  (f + spoke_w/2) / sin(180/n) - f: where the gap between spokes just fits
+  the fillet circle, so the openings end in round tips touching the ring
+  (f = 0 -> where spoke edges meet). Ring
+  solid if its hole would be < 1 mm (small wheels: 2-5 spokes, solid hub).
+  Random spoke angle. Fillets (spoke_fillet 1.5, capped at d/12 per hole) where
+  spokes meet rim and ring: offset(r=f) offset(delta=-f) on the openings.
+  Python picks n and angle; the card .scad draws the wheel (module wheel()).
+  Each card's header has a `// params: {json}` line with every value that
+  determined it (plus GRID/TIE), so a rerun can be checked. Packing is deterministic
+  per (params, seed, n). (2026-12-12: two "same seed gave different holes"
+  alarms were false - my check concatenated cards via a shell glob whose
+  order varied; compare per card, or order-independently. Replaced cards are
+  simply deleted; the user doesn't want them kept.)
+  Seed: 5 digits per run from time_ns unless --seed; card n uses
+  Random(f"{seed}-{n}"). Card files are standalone on purpose (user said
+  "whatever you think"): a card never changes when the box model does.
+  part="divider" in rounded_box.scad is only a blank card for previewing.
+- `part` = both | box | lid | assembled | inlay | divider (asserted). Lid prints upside
   down; in "both" it sits beside the box's long side.
-- Quality: `smooth` ($fn) and `wave_steps` (points per cosine wave, ridges and
-  bumps).
+- Quality: `smooth` ($fn) and `dot_steps`.
+- Deleted 2026-12-11 (in git history if wanted): floor ridges (incl. climbing
+  ridges), round bed-side edges, dots on the short walls, oval dots (bump_l).
 
 ## User preferences
 - Commit directly on main; stage only files in this folder (the repo has lots
@@ -105,5 +139,8 @@ Top-level variables are evaluated in order: define before use.
   go on the line above each parameter.
 
 ## Possible next steps
+- Idea from the user (2026-12-12, not started; "just consider it"): a snap-in
+  base for a divider card, for a box with few items where cards flop around -
+  wide enough to hold the card vertical and keep it perpendicular to the walls.
 - SVG line-art inlay (import() + same engrave/inlay path) - on hold.
 - Previously offered: finger notches, dividers, label recess.
