@@ -75,19 +75,53 @@ hole_edge     = 4;    // 0.5
 // largest hole diameter, as a fraction of the card's smaller side
 hole_max_frac = 1;    // 0.05
 // smallest hole diameter; packing stops when nothing this big fits
-hole_min_d    = 3;    // 0.5
+hole_min_d    = 1.5;  // 0.5
 // each hole is a wheel: spokes this wide run from the rim to an inner ring
 spoke_w       = 1.5;  // 0.1
 // arc length between neighbouring spokes at the rim (at least); spoke count = largest prime that keeps it
 spoke_gap     = 10;   // 0.5
 // fillet radius where each spoke blends into the rim and the inner ring
 spoke_fillet  = 1.5;  // 0.1
+// curve the spokes: sideways offset as a fraction of spoke length (0 = straight)
+spoke_wiggle  = 0;    // 0.01
+// spoke curve shape: 0.5 = swept (pinwheel), 1 = bowed, 2 = S, more = wavy
+spoke_waves   = 0.5;  // 0.5
+// spoke swell at its crest, in mm per mm of spoke length beyond spoke_bulge_from (0 = none)
+spoke_bulge   = 0.08; // 0.01
+// spokes shorter than this (mm) don't swell, so small wheels stay straight
+spoke_bulge_from = 8; // 0.5
+// where along the spoke the swell crests (0 = inner ring, 1 = rim)
+spoke_bulge_at = 0.65; // 0.05
+
+/* [Divider stands - hold a card upright; springs press on the long walls] */
+// rail: low bar across the box; window: taller bar with wheel windows; clips: a pair of quarter-wheels, one per wall
+stand_style   = "rail"; // [rail, window, clips]
+// height of the card's bottom edge above the floor (the card's top must stay under the lid)
+card_lift     = 2;    // 0.5
+// front-to-back depth of the stand
+stand_d       = 12;   // 0.5
+// slot depth of the rail (rail height = card_lift + this)
+rail_slot     = 5;    // 0.5
+// slot depth of the window stand (its height = card_lift + this)
+window_slot   = 11;   // 0.5
+// radius of each clip's quarter-wheel
+clip_r        = 16;   // 0.5
+// slot width = divider_t + slot_clear (smaller grips the card harder)
+slot_clear    = 0.2;  // 0.05
+// how far each spring stands proud of its wall before the stand is pushed in
+stand_preload = 0.4;  // 0.05
+// spring leaf thickness
+spring_t      = 1.2;  // 0.1
+// relief behind each spring (room for it to flex)
+spring_gap    = 1.2;  // 0.1
+// rounding of the stand's top edges
+stand_round   = 1.5;  // 0.1
 
 /* [Output] */
 // box, lid, inlay: the three print files (export_all.sh makes them for every
 // preset). inlay = filler for the engraved text, positioned to match the lid
 // part, for a second colour. both / assembled / divider are for looking at.
-part = "both"; // [both, box, lid, assembled, inlay, divider]
+part = "both"; // [both, box, lid, assembled, inlay, divider, stand]
 // spacing between parts on the bed
 gap  = 10;     // 0.5
 
@@ -117,8 +151,13 @@ long_x = inner_l >= inner_w;    // long walls run along X (dots, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its lip)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
 
-assert(search([part], ["both", "box", "lid", "assembled", "inlay", "divider"])[0] != [],
-       str("Unknown part \"", part, "\"; use both, box, lid, assembled, inlay or divider"));
+assert(search([part], ["both", "box", "lid", "assembled", "inlay", "divider", "stand"])[0] != [],
+       str("Unknown part \"", part, "\"; use both, box, lid, assembled, inlay, divider or stand"));
+assert(search([stand_style], ["rail", "window", "clips"])[0] != [],
+       str("Unknown stand_style \"", stand_style, "\"; use rail, window or clips"));
+assert(card_lift >= 0 && card_lift < divider_gap_h - 0.5,
+       "card_lift would push the card's top into the lid; keep it under divider_gap_h - 0.5");
+assert(stand_preload > 0 && spring_gap > stand_preload, "spring_gap must exceed stand_preload (room to flex)");
 assert(divider_gap_w > 0 && divider_gap_h > 0 && divider_t > 0, "Divider gaps and thickness must be > 0");
 assert(r_in > 0, "r_in must be > 0");
 assert(r_edge > 0 && r_edge < r, "r_edge must be between 0 and the outer corner radius");
@@ -347,6 +386,189 @@ module divider() {
         rrect(inner_w - divider_gap_w, inner_h - divider_gap_h, r_in);
 }
 
+
+// ============================================================ divider stands
+//
+// Coordinates as in the box: X = front-to-back (the card's normal), Y = across
+// the box between the long walls, Z = up. Stands print in this orientation,
+// slot open at the top. Each end that meets a wall is a bowed leaf spring,
+// stand_preload proud of the wall, so the stand snaps in between the walls
+// and holds the card square to them, anywhere along the box.
+
+// Largest prime <= k (0 if none): spoke counts, as on the cards
+function is_prime(n, f = 2) = n < 2 ? false : f*f > n ? true : n % f == 0 ? false : is_prime(n, f + 1);
+function prime_at_most(k) = k < 2 ? 0 : is_prime(floor(k)) ? floor(k) : prime_at_most(floor(k) - 1);
+
+// Opening of a wheel-shaped hole, the same as on the divider cards: n spokes
+// (largest prime keeping spoke_gap of rim arc between them) to a spoke_w
+// ring, with spoke_fillet fillets. a = spoke angle.
+module wheel_2d(d, a = 0) {
+    n = prime_at_most(PI*d / (spoke_gap + spoke_w));
+    if (n < 2) circle(d = d);
+    else {
+        f  = min(spoke_fillet, d / 12);
+        rh = (f + spoke_w/2) / sin(180 / n) - f;
+        offset(r = f) offset(delta = -f) difference() {
+            circle(d = d);
+            rotate(a) for (i = [0:n-1]) rotate(i * 360 / n)
+                translate([rh - spoke_w/2, -spoke_w/2]) square([d, spoke_w]);
+            difference() {
+                circle(r = rh);
+                if (rh - spoke_w >= 0.5) circle(r = rh - spoke_w);
+            }
+        }
+    }
+}
+
+// Top view (2D x = X, y = Y) of the +Y spring end and the body behind it,
+// from y = y0 outward. The end is a shallow arc whose middle stands
+// stand_preload past the wall (its corners 0.6 mm inside it); a relief
+// behind the arc leaves a spring_t leaf, fixed at both corners, that flexes
+// flat against the wall.
+function spring_yo() = inner_w/2 + stand_preload;        // leaf crest
+function spring_yb() = spring_yo() - spring_t - spring_gap;   // body face behind the relief
+module spring_end_2d(y0) {
+    c  = stand_d/2;
+    yo = spring_yo();
+    s  = stand_preload + 0.6;
+    R  = (c*c + s*s) / (2*s);
+    yc = yo - R;
+    difference() {
+        union() {
+            translate([-c, y0]) square([2*c, yo - s - y0]);          // body
+            intersection() {                                         // bowed end
+                translate([-c, yo - s - e]) square([2*c, s + 1]);
+                translate([0, yc]) circle(R, $fn = 8*smooth);
+            }
+        }
+        intersection() {
+            translate([0, yc]) circle(R - spring_t, $fn = 8*smooth);
+            translate([-(c - spring_t), spring_yb()]) square([2*(c - spring_t), R]);
+        }
+    }
+}
+
+// Across-the-box profile (2D x = Y, y = Z), h tall: bevels its bottom outer
+// corners clear of the box's floor fillet, and its top outer corners as a
+// lead-in for pushing the stand down between the walls.
+module across_profile(h) {
+    w2 = inner_w/2;
+    cb = r_in + 0.4;                   // bottom bevel, measured in from the wall
+    ct = 1;                            // top lead-in
+    big = w2 + 5;
+    intersection() {
+        polygon([[-w2 + cb, 0], [w2 - cb, 0], [big, big - w2 + cb],
+                 [big, h + 1], [-big, h + 1], [-big, big - w2 + cb]]);
+        polygon([[-big, -1], [big, -1], [big, h - ct - (big - w2)],
+                 [w2 - ct, h], [-w2 + ct, h], [-big, h - ct - (big - w2)]]);
+    }
+}
+
+// Front-to-back profile (2D x = X, y = Z): top corners rounded
+module depth_profile(h) {
+    c  = stand_d/2;
+    rr = min(stand_round, c, h/2);
+    hull() {
+        translate([-c, 0]) square([2*c, e]);
+        for (sx = [-1, 1]) translate([sx*(c - rr), h - rr]) circle(rr);
+    }
+}
+
+// Extrude an across-the-box (Y, Z) profile through the stand's depth
+module along_x(len) { rotate([90, 0, 90]) linear_extrude(len, center = true) children(); }
+// Extrude a front-to-back (X, Z) profile across the box
+module along_y(len) { rotate([90, 0, 0]) linear_extrude(len, center = true) children(); }
+
+// The card slot (with a lead-in at the top), card_lift above the floor
+module stand_slot(h) {
+    sw = divider_t + slot_clear;
+    big = 2*inner_w;
+    translate([-sw/2, -big/2, card_lift]) cube([sw, big, h]);
+    hull() {
+        translate([-sw/2, -big/2, h - 0.6]) cube([sw, big, e]);
+        translate([-sw/2 - 0.6, -big/2, h]) cube([sw + 1.2, big, 1]);
+    }
+}
+
+// Full-width bar, h tall, with spring ends
+module bar(h) {
+    intersection() {
+        linear_extrude(h) { spring_end_2d(0); mirror([0, 1]) spring_end_2d(0); }
+        along_x(stand_d + 2) across_profile(h);
+        along_y(2*inner_w) depth_profile(h);
+    }
+}
+
+// rail: the low, plain one - most plastic-efficient full-width hold
+module stand_rail() {
+    h = card_lift + rail_slot;
+    difference() { bar(h); stand_slot(h); }
+}
+
+// window: taller slot walls (steadier card) pierced by a row of wheel-shaped
+// windows like the card's small holes
+module stand_window() {
+    h  = card_lift + window_slot;
+    wd = window_slot - 3;                         // window diameter
+    z  = card_lift + 1.5 + wd/2;
+    span = 2*(spring_yb() - 1.5);                 // keep clear of the springs
+    nw = max(1, floor((span + hole_gap) / (wd + hole_gap)));
+    difference() {
+        bar(h);
+        stand_slot(h);
+        for (i = [0:nw-1])
+            translate([0, (i - (nw-1)/2) * (wd + hole_gap), z])
+                along_x(stand_d + 2) wheel_2d(wd, 90);
+    }
+}
+
+// clips: one quarter-wheel per wall (a mirrored pair per card). The card
+// spans between them; least plastic, but squareness comes from the card.
+// The wheel's hub sits at the floor, just inside the spring.
+module clip() {
+    yb  = spring_yb();
+    r   = min(clip_r, yb - 3);           // the two clips of a pair must not meet in a narrow box
+    k   = max(1, floor((PI/2 * r) / (spoke_gap + spoke_w)));   // sectors in the quarter
+    f   = min(spoke_fillet, r / 12);
+    rh  = (f + spoke_w/2) / sin(45 / k) - f;                  // as wheel_2d, for 4k spokes
+    band = card_lift + spoke_w;                               // solid floor strip (joins the slot halves)
+    difference() {
+        intersection() {
+            union() {
+                along_x(stand_d)                              // the quarter-wheel
+                    intersection() {
+                        translate([yb - r, 0]) square([r, r]);
+                        translate([yb, 0]) circle(r);
+                    }
+                intersection() {                              // the spring block
+                    linear_extrude(r) spring_end_2d(yb - e);
+                    along_x(stand_d) translate([yb - e, 0]) square([spring_yo() - yb + 2, r]);
+                }
+            }
+            along_x(stand_d + 2) across_profile(r);
+        }
+        along_x(stand_d + 2)                                  // wheel openings
+            offset(r = f) offset(delta = -f) difference() {
+                intersection() {
+                    translate([yb, 0]) circle(r - spoke_w);
+                    translate([yb - r, 0]) square([r, r]);
+                }
+                translate([yb, 0]) for (i = [0:k]) rotate(90 + i * 90 / k)
+                    translate([rh - spoke_w, -spoke_w/2]) square([r, spoke_w]);
+                translate([yb, 0]) difference() { circle(rh); circle(max(0, rh - spoke_w)); }
+                translate([yb - spoke_w, 0]) square([spoke_w + 1, r]);   // wall-side spoke
+                translate([yb - r - 1, 0]) square([r + 2, band]);        // floor band
+            }
+        stand_slot(r);
+    }
+}
+
+module stand() {
+    if (stand_style == "rail") stand_rail();
+    else if (stand_style == "window") stand_window();
+    else { clip(); mirror([0, 1, 0]) clip(); }
+}
+
 // In F5 preview, show the inlay in place (red) so the colour layout is
 // visible. $preview is false for F6 / STL export, so exports stay clean.
 module preview_inlay() { if ($preview) color("red") inlay(); }
@@ -358,6 +580,7 @@ if (part == "box") box();
 else if (part == "lid") { lid_print(); preview_inlay(); }
 else if (part == "inlay") inlay();
 else if (part == "divider") divider();
+else if (part == "stand") stand();
 else if (part == "assembled") {
     box();
     color("orange", 0.6)

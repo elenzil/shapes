@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Export box, lid and inlay STLs for every preset in rounded_box.json (the one
-# list of presets). File names come from the preset names:
-#   "short full" -> short_full_box.stl, short_full_lid.stl, short_full_inlay.stl
+# Export box, lid, inlay and one STL per divider-stand style for every preset
+# in rounded_box.json (the one list of presets; the stand styles come from
+# the stand_style dropdown in rounded_box.scad). File names come from the
+# preset names:
+#   "short full" -> short_full_box.stl, short_full_lid.stl, short_full_inlay.stl,
+#                   short_full_stand_rail.stl, ...
 #
 # usage: ./export_all.sh [outdir] [format]
 #   outdir  default: this folder
@@ -29,15 +32,25 @@ while IFS= read -r p; do presets+=("$p"); done < <(
 for name in json.load(open(sys.argv[1]))["parameterSets"]: print(name)' "$HERE/rounded_box.json")
 [ ${#presets[@]} -gt 0 ] || { echo "No presets in rounded_box.json" >&2; exit 1; }
 
+# stand styles, from the Customizer dropdown:  stand_style = "rail"; // [rail, window, clips]
+styles=$(sed -nE 's/^stand_style *=.*\/\/ *\[([^]]*)\].*/\1/p' "$HERE/rounded_box.scad" | tr -d ' ' | tr ',' ' ')
+[ -n "$styles" ] || { echo "Can't find the stand_style list in rounded_box.scad" >&2; exit 1; }
+jobs=(box lid inlay)
+for st in $styles; do jobs+=("stand_$st"); done
+
 fail=0
 written=()
 for preset in "${presets[@]}"; do
     slug=$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g')
-    for part in box lid inlay; do
-        name="${slug}_${part}.stl"
+    for job in "${jobs[@]}"; do
+        name="${slug}_${job}.stl"
         written+=("$name")
+        case $job in
+            stand_*) defs=(-D 'part="stand"' -D "stand_style=\"${job#stand_}\"") ;;
+            *)       defs=(-D "part=\"$job\"") ;;
+        esac
         if log=$("$OPENSCAD" -o "$OUT/$name" --export-format "$FORMAT" --backend=manifold \
-                    -p "$HERE/rounded_box.json" -P "$preset" -D "part=\"$part\"" \
+                    -p "$HERE/rounded_box.json" -P "$preset" "${defs[@]}" \
                     "$HERE/rounded_box.scad" 2>&1) \
            && ! grep -qE 'WARNING:|ERROR:' <<<"$log"; then
             echo "ok    $name"

@@ -13,8 +13,8 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
   presets - export_all.sh reads it. Every preset lists every parameter; keep
   them complete when adding or renaming parameters (renames break preset
   keys - migrate them).
-- `export_all.sh [outdir] [format]` - exports box/lid/inlay (binary STL) for
-  every preset in the JSON, named from the preset: "short full" ->
+- `export_all.sh [outdir] [format]` - exports box/lid/inlay and one stand per
+  stand_style (binary STL) for every preset in the JSON, named from the preset: "short full" ->
   `short_full_box.stl` etc. Fails loudly on any WARNING/ERROR and lists stray
   STLs no preset makes. Takes ~3 s.
 - `make_dividers.py [--preset P] [--count N] [--seed S] [--no-stl]` - divider
@@ -104,7 +104,8 @@ Top-level variables are evaluated in order: define before use.
   min(card) - 2*hole_edge; user wanted it smaller, 2026-12-12); capped holes
   go at a random spot among all that fit (hole_edge 4 from the
   card edges, hole_gap 1.5 between holes), random among near-ties (grid search
-  at 0.25 mm + hill-climb refine), until nothing >= hole_min_d (3) fits.
+  at 0.25 mm + hill-climb refine), until nothing >= hole_min_d (1.5; was 3 - smaller holes don't print
+  cleanly with a 0.4 nozzle) fits.
   Wheels (2026-12-12): each hole gets n spokes (spoke_w 1.5; 1 and 2 also tried) from the rim to an
   inner ring; n = largest prime with arc between spoke edges at the rim >=
   spoke_gap (10; 3 tried first): n <= 2*pi*r / (spoke_gap + spoke_w). The inner ring (spoke_w
@@ -113,6 +114,16 @@ Top-level variables are evaluated in order: define before use.
   the fillet circle, so the openings end in round tips touching the ring
   (f = 0 -> where spoke edges meet). Ring
   solid if its hole would be < 1 mm (small wheels: 2-5 spokes, solid hub).
+  Spoke swell (2026-12-12, chosen from renders): one smooth cosine swell,
+  sin^2(180 * t^k), cresting at spoke_bulge_at (0.65, toward the rim), height
+  spoke_bulge (0.08) mm per mm of spoke length beyond spoke_bulge_from (8 mm),
+  capped at half the opening - big wheels get petal-like spokes (~+1.6 mm),
+  5-spoke and smaller stay straight. (Tried: swell as a fixed mm - crowded
+  small wheels; as a fraction of the opening - user wanted small wheels
+  plain.) spoke_wiggle / spoke_waves curve spokes (swept 0.5, S 2, wavy 5);
+  default 0 = straight - user found only a gentle sweep OK, chose straight.
+  Each wheel's curl direction comes from Random(f"{seed}-{n}-curl"), a
+  separate stream, so older seeds still reproduce.
   Random spoke angle. Fillets (spoke_fillet 1.5, capped at d/12 per hole) where
   spokes meet rim and ring: offset(r=f) offset(delta=-f) on the openings.
   Python picks n and angle; the card .scad draws the wheel (module wheel()).
@@ -126,7 +137,30 @@ Top-level variables are evaluated in order: define before use.
   Random(f"{seed}-{n}"). Card files are standalone on purpose (user said
   "whatever you think"): a card never changes when the box model does.
   part="divider" in rounded_box.scad is only a blank card for previewing.
-- `part` = both | box | lid | assembled | inlay | divider (asserted). Lid prints upside
+- Divider stands (2026-12-12, built while the user was out; not yet printed
+  or chosen): part="stand", stand_style = rail | window | clips. Hold a card
+  upright, square to the long walls, anywhere along the box. No floor/wall
+  features to grab, so each wall end is a bowed leaf spring (spring_t,
+  relief spring_gap) standing stand_preload proud of the wall: it snaps in
+  between the walls. Bottom outer edges bevelled clear of the floor fillet
+  (r_in + 0.4), top outer edges bevelled as a push-in lead-in. Slot =
+  divider_t + slot_clear with a top lead-in; slot bottom at card_lift (2) -
+  asserted < divider_gap_h - 0.5 or the card's top hits the lid. Print as
+  modelled (slot up). Styles / trade-offs:
+  rail   - low (card_lift + rail_slot = 7), plain, rounded top: most rigid
+           and square, cheapest full-width option, least visible.
+  window - taller slot walls (13) hold the card steadier, pierced by a row of
+           wheel_2d() windows (same prime-spoke + fillet rule as the cards;
+           at 8 mm they get 2 spokes, like the cards' small holes). More
+           plastic, more visible.
+  clips  - a mirrored pair of quarter-wheels (clip_r 16, capped to fit narrow
+           boxes), hub at the floor just inside the spring: least plastic and
+           floor space, cute, but squareness comes from the card bridging
+           them, and it's two parts per card.
+  Considered and dropped: a free-standing foot (no wall contact can't keep
+  the card square); interference-fit bars without springs (too fussy about
+  print tolerance over 91 mm).
+- `part` = both | box | lid | assembled | inlay | divider | stand (asserted). Lid prints upside
   down; in "both" it sits beside the box's long side.
 - Quality: `smooth` ($fn) and `dot_steps`.
 - Deleted 2026-12-11 (in git history if wanted): floor ridges (incl. climbing
@@ -139,8 +173,7 @@ Top-level variables are evaluated in order: define before use.
   go on the line above each parameter.
 
 ## Possible next steps
-- Idea from the user (2026-12-12, not started; "just consider it"): a snap-in
-  base for a divider card, for a box with few items where cards flop around -
-  wide enough to hold the card vertical and keep it perpendicular to the walls.
+- Divider stands: user to pick among rail / window / clips (see above) and
+  test-print; then tune stand_preload / slot_clear from the print.
 - SVG line-art inlay (import() + same engrave/inlay path) - on hold.
 - Previously offered: finger notches, dividers, label recess.
