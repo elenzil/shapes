@@ -104,6 +104,21 @@ values with -D instead.
   clearance + lip_t - 0.2 tall. Testing via presets "small test holes 0.8/1.0/1.2"
   (test print + holes, crest bump_h 0.8/1.0/1.2); main presets keep dimples
   (bump_holes false) until a winner is picked. Delete the losing presets.
+- Lid window (2026-12-13; designed, not yet printed - user has no pane yet):
+  window = false by default (all presets); turn on to use. A clear pane
+  sealed into the lid top with a print pause (user chose this over a
+  removable frame / slide-in / clear filament). Lid print coordinates
+  (upside down): window_skin (1) on the bed with the see-through opening
+  (pane minus window_overlap = 4 mm all round, corners window_round), a
+  pocket of pane + window_clear (0.3)/side, layer-aligned height
+  (window_pane_t + 0.1 rounded up to layer_h), then window_skin over it.
+  The WHOLE lid top thickens to lid_top_t = that stack (lid_top_fill(): the
+  cavity filled up to there) so the inside is flush - the user preferred
+  that to a raised frame ring around the pane. Engraving/inlay sit at
+  lid_top_t. Asserts keep it clear of the lip, the cards' tops and the
+  signature. Pane size is the input (default 110 x 60 x 2). The model
+  echoes "WINDOW: ... pause ... Z = 3.2 mm"; export_all.sh prints it with
+  the lid. When the pane arrives: measure its thickness, set window_pane_t.
 - Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
   bottom-right corner looking into the lid, engrave_inset from the inside
   walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate

@@ -63,6 +63,10 @@ for preset in "${presets[@]}"; do
                     "$HERE/rounded_box.scad" 2>&1) \
            && ! grep -qE 'WARNING:|ERROR:' <<<"$log"; then
             echo "ok    $slug/$part.stl"
+            # pass on print instructions the model echoes (e.g. the window pause height)
+            if [ "$part" = lid ]; then
+                sed -nE 's/^ECHO: "(.*)"$/      \1/p' <<<"$log"
+            fi
         else
             echo "FAIL  $slug/$part.stl  (preset \"$preset\")"
             grep -E 'WARNING:|ERROR:' <<<"$log" | sed 's/^/      /' || true

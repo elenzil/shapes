@@ -1,45 +1,46 @@
 #!/usr/bin/env python3
 """Make divider cards for the card catalog box, each with a random packing of
-round holes.
+wheel-shaped holes.
 
 The card size and hole rules come from a preset in rounded_box.json (the
 single source of parameters):
     card   = (inner_w - divider_gap_w) x (inner_h - divider_gap_h) x divider_t,
              corners rounded to r_in
-    holes  = greedy circle packing: repeatedly the largest hole that still
-             fits anywhere, capped at hole_max_frac * min(card w, h), keeping
-             hole_edge from the card edges and hole_gap from every other hole.
-             While capped-size holes still fit, each goes at a random spot
-             among all that fit; after that, at a random spot among those
-             giving (nearly) the biggest hole. Stops when nothing of
-             hole_min_d fits.
-    spokes = each hole is a wheel: n spokes (spoke_w wide) from the rim to
-             an inner ring, n = the largest prime keeping >= spoke_gap of arc
-             between neighbouring spokes at the rim. The inner ring sits where
-             the spokes' edges meet, r = spoke_w / (2 sin(180/n)), and is
-             spoke_w thick (solid if that leaves almost no hole inside).
-             Each wheel is turned by a random angle. spoke_wiggle > 0 curves
-             the spokes: sideways offset = wiggle * length * sin(180 * waves * t)
-             along the spoke (t = 0 at the ring, 1 at the rim): waves 0.5 =
-             swept (pinwheel), 1 = bowed, 2 = S, more = wavy; each wheel
-             curls clockwise or anticlockwise at random. spoke_bulge widens
-             each spoke in one smooth cosine swell, cresting at t =
-             spoke_bulge_at and back to spoke_w at the ring and rim. The
-             swell grows with spoke length: spoke_bulge (mm per mm) times
-             the length beyond spoke_bulge_from, so short spokes (small
-             wheels) stay straight and the big wheels swell most.
+    holes  = greedy packing: repeatedly the largest hole that still fits
+             anywhere, capped at hole_max_frac * min(card w, h), keeping
+             hole_edge from the card edges and hole_gap from every other hole,
+             at a random spot among (nearly) equally good ones. Stops when
+             nothing of hole_min_d fits.
+             hole_shape = circle: every hole is a circle (Packer).
+             hole_shape = polygon: holes with >= 3 spokes are regular n-gons,
+             one side per spoke, sized against the actual shapes already
+             placed (PolyPacker); 2-spoke and plain holes stay circles.
+    spokes = each hole is a wheel: n spokes (spoke_w wide) from the rim to a
+             circular inner ring, n = the largest prime keeping >= spoke_gap
+             between neighbouring spokes at the rim (along the arc for
+             circles, along the side for polygons). The ring sits where the
+             gap between spokes just fits a spoke_fillet circle, so each
+             opening ends in a round tip touching it; its hole is cut only if
+             at least hole_min_d. Polygon wheels send their spokes to the edge
+             midpoints or the corners, at random. spoke_wiggle > 0 curves the
+             spokes (sideways offset = wiggle * length * sin(180 * waves * t),
+             t = 0 at the ring, 1 at the rim; each wheel curls either way at
+             random). spoke_bulge swells each spoke in one cosine bump cresting
+             at t = spoke_bulge_at, spoke_bulge mm per mm of spoke length
+             beyond spoke_bulge_from, so small wheels stay straight.
 
 Each card is written to cards/ as a standalone .scad (the record: outline +
 hole list, no dependency on rounded_box.scad, so it never changes later),
-and the .stl exported from it goes to out/<preset>/cards/:
+and the .stl exported from it goes to out/<preset>/cards/ (plus preview.png):
     cards/card_<w>_<h>_<t>_<seed>_<n>.scad, out/full/cards/card_..._<n>.stl
-    e.g. card_88mm_135mm_0p8mm_01234_2.scad  ('p' = decimal point)
+    e.g. card_88mm_135mm_1mm_01234_2.scad  ('p' = decimal point: 0p8mm)
 
 One 5-digit seed per run (drawn from the clock unless --seed is given); card n
-of the run uses its own RNG seeded from (seed, n), so any card can be remade
+of the run uses its own RNGs seeded from (seed, n), so any card can be remade
 with --seed and the same count. Existing files are never overwritten.
 
 usage: ./make_dividers.py [--preset NAME] [--count N] [--seed S] [--no-stl]
+                          [--shape circle|polygon] [--out DIR]
 """
 
 import argparse
@@ -51,6 +52,7 @@ import subprocess
 import sys
 import time
 from array import array
+from collections import namedtuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CARDS = os.path.join(HERE, "cards")              # card .scad files (the records, tracked)
@@ -60,26 +62,34 @@ OPENSCAD_DEFAULT = os.path.expanduser("~/Applications/OpenSCAD.app/Contents/MacO
 GRID = 0.25   # mm: coarse search grid for the next hole's center
 TIE = 0.15    # mm: grid spots within this of the best radius count as ties
 
+# preset values this script uses (numbers, plus the hole_shape string)
+NUMERIC_KEYS = ("inner_w", "inner_h", "r_in", "divider_gap_w", "divider_gap_h",
+                "divider_t", "hole_gap", "hole_edge", "hole_min_d", "hole_max_frac",
+                "spoke_w", "spoke_gap", "spoke_fillet", "spoke_wiggle", "spoke_waves",
+                "spoke_bulge", "spoke_bulge_at", "spoke_bulge_from")
+TEXT_KEYS = ("hole_shape",)
+
+PRIMES = [n for n in range(2, 200) if all(n % f for f in range(2, int(n ** 0.5) + 1))]
+POLY_PRIMES = PRIMES[1:]      # 3, 5, 7, ...: polygon side counts
+
+# One hole as written to the card: centre, radius (corners, for polygons),
+# spoke count, spoke angle (degrees), curl direction, kind (0 circle,
+# 1 polygon with spokes to edge midpoints, 2 polygon with spokes to corners)
+Wheel = namedtuple("Wheel", "x y r spokes angle curl kind")
+
 
 def load_preset(name):
     with open(os.path.join(HERE, "rounded_box.json")) as f:
         sets = json.load(f)["parameterSets"]
     if name not in sets:
         sys.exit(f"No preset {name!r} in rounded_box.json; have: {', '.join(sets)}")
-    return {k: float(v) for k, v in sets[name].items()
-            if k in ("inner_w", "inner_h", "r_in", "divider_gap_w", "divider_gap_h",
-                     "divider_t", "hole_gap", "hole_edge", "hole_min_d", "hole_max_frac",
-                     "spoke_w", "spoke_gap", "spoke_fillet",
-                     "spoke_wiggle", "spoke_waves", "spoke_bulge", "spoke_bulge_at",
-                     "spoke_bulge_from")} | {
-        k: sets[name][k] for k in ("hole_shape",) if k in sets[name]}
+    ps = sets[name]
+    return ({k: float(ps[k]) for k in NUMERIC_KEYS if k in ps} |
+            {k: ps[k] for k in TEXT_KEYS if k in ps})
 
 
 def largest_prime_at_most(k):
-    for n in range(int(k), 1, -1):
-        if all(n % f for f in range(2, int(n ** 0.5) + 1)):
-            return n
-    return 0
+    return max((n for n in PRIMES if n <= k), default=0)
 
 
 def spokes(r, p):
@@ -117,21 +127,27 @@ class Packer:
             c = min(c, math.hypot(x - hx, y - hy) - hr - self.gap)
         return c
 
-    def add(self, x, y, r):
-        # Only grid points whose clearance can drop are updated: those within
-        # r + gap + (largest current clearance) of the new hole's center.
-        reach = r + self.gap + max(self.clear)
-        self.holes.append([x, y, r])
+    def lower_clearance(self, x, y, reach, new_clear):
+        """After placing a hole centred at (x, y): lower the clearance of every
+        grid point within reach to new_clear(px, py) where that is smaller.
+        Only points within (hole size + gap + largest current clearance) can
+        drop, so callers pass that as reach."""
         x0, x1 = max(0, int((x - reach) / GRID)), min(self.nx - 1, int((x + reach) / GRID) + 1)
         y0, y1 = max(0, int((y - reach) / GRID)), min(self.ny - 1, int((y + reach) / GRID) + 1)
-        clear, nx, lim = self.clear, self.nx, r + self.gap
+        clear, nx = self.clear, self.nx
         for iy in range(y0, y1 + 1):
             py, row = iy * GRID, iy * nx
             for ix in range(x0, x1 + 1):
                 i = row + ix
-                c = math.hypot(ix * GRID - x, py - y) - lim
+                c = new_clear(ix * GRID, py)
                 if c < clear[i]:
                     clear[i] = c
+
+    def add(self, x, y, r):
+        reach = r + self.gap + max(self.clear)
+        self.holes.append([x, y, r])
+        lim = r + self.gap
+        self.lower_clearance(x, y, reach, lambda px, py: math.hypot(px - x, py - y) - lim)
 
     def refine(self, x, y):
         """Hill-climb from a grid spot to the locally best exact center."""
@@ -173,6 +189,9 @@ class Packer:
     def pack(self, r_min, r_max):
         while self.next_hole(r_min, r_max):
             pass
+        return self.placed()
+
+    def placed(self):
         return self.holes
 
 
@@ -181,8 +200,6 @@ class Packer:
 # Regular polygon (n sides, circumradius R, centre (cx, cy)), oriented by th:
 # the direction from the centre to the middle of its first edge. Everything
 # below is O(1) per query by folding a direction into one edge's sector.
-
-PRIMES = [p for p in range(3, 200) if all(p % f for f in range(2, int(p ** 0.5) + 1))]
 
 
 def poly_dist(px, py, cx, cy, R, n, th):
@@ -266,7 +283,7 @@ def poly_spokes(R, p):
     n >= 3 whose side leaves >= spoke_gap between spokes (side - spoke_w);
     0 if not even a triangle qualifies."""
     best = 0
-    for n in PRIMES:
+    for n in POLY_PRIMES:
         if 2 * R * math.sin(math.pi / n) - p["spoke_w"] >= p["spoke_gap"]:
             best = n
         else:
@@ -276,10 +293,10 @@ def poly_spokes(R, p):
 
 def poly_R_range(n, p):
     """Circumradii for which poly_spokes() gives exactly n: [lo, hi)."""
-    i = PRIMES.index(n)
+    nxt = POLY_PRIMES[POLY_PRIMES.index(n) + 1]
     g = p["spoke_gap"] + p["spoke_w"]
     lo = g / (2 * math.sin(math.pi / n))
-    hi = g / (2 * math.sin(math.pi / PRIMES[i + 1]))
+    hi = g / (2 * math.sin(math.pi / nxt))
     return lo, hi
 
 
@@ -308,16 +325,8 @@ class PolyPacker(Packer):
     def add_shape(self, s):
         reach = s.R + self.gap + max(self.clear)
         self.shapes.append(s)
-        x0, x1 = max(0, int((s.x - reach) / GRID)), min(self.nx - 1, int((s.x + reach) / GRID) + 1)
-        y0, y1 = max(0, int((s.y - reach) / GRID)), min(self.ny - 1, int((s.y + reach) / GRID) + 1)
-        clear, nx, gap = self.clear, self.nx, self.gap
-        for iy in range(y0, y1 + 1):
-            py, row = iy * GRID, iy * nx
-            for ix in range(x0, x1 + 1):
-                i = row + ix
-                c = s.dist(ix * GRID, py) - gap
-                if c < clear[i]:
-                    clear[i] = c
+        gap = self.gap
+        self.lower_clearance(s.x, s.y, reach, lambda px, py: s.dist(px, py) - gap)
 
     def fits(self, cand):
         e = self.edge
@@ -346,7 +355,7 @@ class PolyPacker(Packer):
         best = None
         if poly_spokes(c, self.p) < 3:              # a circle can sit here
             best = (c, 0, 0.0)
-        for n in PRIMES:
+        for n in POLY_PRIMES:
             lo_n, hi_n = poly_R_range(n, self.p)
             if lo_n > c / math.cos(math.pi / n):     # can't be this big here
                 break
@@ -392,7 +401,9 @@ class PolyPacker(Packer):
         if R < r_min:
             clear[(int(round(y / GRID))) * self.nx + int(round(x / GRID))] = -1
             return True
-        self.add_shape(Shape(x, y, min(R, r_max / math.cos(math.pi / n)) if n else min(R, r_max), n, th))
+        # cap: a circle at r_max, a polygon whose incircle is r_max
+        cap = r_max / math.cos(math.pi / n) if n else r_max
+        self.add_shape(Shape(x, y, min(R, cap), n, th))
         return True
 
     def polish(self, R, x, y, n, th):
@@ -410,17 +421,38 @@ class PolyPacker(Packer):
                 step /= 2
         return R, x, y, n, th
 
-    def pack(self, r_min, r_max):
-        while self.next_hole(r_min, r_max):
-            pass
+    def placed(self):
         return self.shapes
+
+
+def make_wheels(p, w, h, r_max, seed, n):
+    """Pack card n of run seed and turn its holes into Wheels."""
+    rng = random.Random(f"{seed}-{n}")
+    curl_rng = random.Random(f"{seed}-{n}-curl")     # separate streams: older
+    wheels = []                                      # cards still reproduce
+    if p["hole_shape"] == "polygon":
+        style_rng = random.Random(f"{seed}-{n}-style")
+        for sh in PolyPacker(w, h, p["hole_edge"], p["hole_gap"], rng, p).pack(p["hole_min_d"] / 2, r_max):
+            if sh.is_poly():                        # spokes to edge midpoints (1) or corners (2), at random
+                kind, k, ang = style_rng.choice((1, 2)), sh.n, math.degrees(sh.th)
+            else:                                   # small holes stay circles: 2 spokes or none
+                kind, k = 0, (2 if spokes(sh.R, p) >= 2 else 0)
+                ang = rng.uniform(0, 180) if k else 0
+            wheels.append(Wheel(sh.x, sh.y, sh.R, k, ang, curl_rng.choice((1, -1)), kind))
+    else:
+        for x, y, r in Packer(w, h, p["hole_edge"], p["hole_gap"], rng).pack(p["hole_min_d"] / 2, r_max):
+            k = spokes(r, p)
+            wheels.append(Wheel(x, y, r, k, rng.uniform(0, 360 / k) if k else 0,
+                                curl_rng.choice((1, -1)), 0))
+    return wheels
 
 
 def card_scad(p, preset, seed, n, w, h, wheels):
     # diameters rounded DOWN to the written precision, so rounding never eats
     # into the gaps
-    rows = ",\n".join(f"    [{x:8.3f}, {y:8.3f}, {math.floor(2*r*1000 - 2)/1000:7.3f}, {k:3d}, {a:7.3f}, {c:2d}, {kind}]"
-                      for x, y, r, k, a, c, kind in wheels)
+    rows = ",\n".join(f"    [{wh.x:8.3f}, {wh.y:8.3f}, {math.floor(2*wh.r*1000 - 2)/1000:7.3f}, "
+                      f"{wh.spokes:3d}, {wh.angle:7.3f}, {wh.curl:2d}, {wh.kind}]"
+                      for wh in wheels)
     return f"""// Divider card for the card catalog box - generated by make_dividers.py.
 // Standalone: edit or re-export freely; it does not read rounded_box.scad.
 // preset "{preset}", seed {seed:05d}, card {n}, {time.strftime('%Y-%m-%d %H:%M')}
@@ -531,7 +563,7 @@ def main():
     ap.add_argument("--count", type=int, default=1)
     ap.add_argument("--seed", type=int, help="5-digit run seed (default: from the clock)")
     ap.add_argument("--no-stl", action="store_true", help="write only the .scad files")
-    ap.add_argument("--out", help="write .scad and .stl here instead of cards/ and out/cards/")
+    ap.add_argument("--out", help="write .scad and .stl here instead of cards/ and out/<preset>/cards/")
     ap.add_argument("--shape", choices=("circle", "polygon"),
                     help="override the preset's hole_shape")
     a = ap.parse_args()
@@ -564,24 +596,7 @@ def main():
     print(f"preset {a.preset!r}: card {w:g} x {h:g} x {p['divider_t']:g} mm, seed {seed:05d}")
     for n, nm in enumerate(names, 1):
         t0 = time.time()
-        rng = random.Random(f"{seed}-{n}")
-        curl_rng = random.Random(f"{seed}-{n}-curl")   # separate stream: older cards still reproduce
-        wheels = []
-        if p["hole_shape"] == "polygon":
-            style_rng = random.Random(f"{seed}-{n}-style")
-            for sh in PolyPacker(w, h, p["hole_edge"], p["hole_gap"], rng, p).pack(p["hole_min_d"] / 2, r_max):
-                if sh.is_poly():                        # spokes to edge midpoints (1) or corners (2), at random
-                    kind, k, ang = style_rng.choice((1, 2)), sh.n, math.degrees(sh.th)
-                else:                                   # small holes stay circles: 2 spokes or none
-                    kind, k = 0, (2 if spokes(sh.R, p) >= 2 else 0)
-                    ang = rng.uniform(0, 180) if k else 0
-                wheels.append((sh.x, sh.y, sh.R, k, ang, curl_rng.choice((1, -1)), kind))
-        else:
-            holes = Packer(w, h, p["hole_edge"], p["hole_gap"], rng).pack(p["hole_min_d"] / 2, r_max)
-            for x, y, r in holes:
-                k = spokes(r, p)
-                wheels.append((x, y, r, k, rng.uniform(0, 360 / k) if k else 0,
-                               curl_rng.choice((1, -1)), 0))
+        wheels = make_wheels(p, w, h, r_max, seed, n)
         scad = os.path.join(scad_dir, nm + ".scad")
         with open(scad, "w") as f:
             f.write(card_scad(p, a.preset, seed, n, w, h, wheels))

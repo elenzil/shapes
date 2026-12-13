@@ -4,7 +4,8 @@
 //
 // Joint: the top of the box wall is thinned on the outside into a LIP; the
 // lid wall is thinned on the inside into a SKIRT that slides down over it.
-// Snap dots on the lip click into dimples in the skirt.
+// Snap dots on the lip click into dimples in the skirt (or, with bump_holes,
+// into holes through it).
 
 /* [Inside size (mm) - usable space with lid on] */
 inner_l = 140;    // 0.1
@@ -52,6 +53,25 @@ bump_margin  = 15;   // 0.5
 // lid gets round holes through the skirt instead of dimples: no thin skin to
 // show through, a crisper click, and room for taller dots
 bump_holes   = false;
+
+/* [Lid window - a clear pane sealed into the lid top during a print pause] */
+// lid top gets a window: a pocket holds a clear pane, printed in (pause, drop it in, resume);
+// the whole lid top thickens to hold it, so the inside stays flat
+window         = false;
+// pane size to cut or buy (along the lid's long side, across it, thickness)
+window_pane_l  = 110;  // 0.5
+window_pane_w  = 60;   // 0.5
+window_pane_t  = 2;    // 0.1
+// how far the frame overlaps each edge of the pane (the opening is the pane minus this all round)
+window_overlap = 4;    // 0.5
+// plastic under the pane (outer face) and over it (inner face)
+window_skin    = 1;    // 0.2
+// pocket clearance around the pane (per side)
+window_clear   = 0.3;  // 0.05
+// rounding of the see-through opening's corners
+window_round   = 3;    // 0.5
+// slicer layer height, so the pause falls on a layer boundary
+layer_h        = 0.2;  // 0.04
 
 /* [Lid engraving - signature on the inside ceiling of the lid] */
 // leave empty for none
@@ -124,9 +144,10 @@ spring_gap    = 1.2;  // 0.1
 stand_round   = 1.5;  // 0.1
 
 /* [Output] */
-// box, lid, inlay: the three print files (export_all.sh makes them for every
-// preset). inlay = filler for the engraved text, positioned to match the lid
-// part, for a second colour. both / assembled / divider are for looking at.
+// box, lid, inlay: the three print files (export_all.sh makes them, into
+// out/<preset>/). inlay = filler for the engraved text, positioned to match
+// the lid part, for a second colour. both / assembled / divider / stand are
+// for looking at.
 part = "both"; // [both, box, lid, assembled, inlay, divider, stand]
 // spacing between parts on the bed
 gap  = 10;     // 0.5
@@ -149,13 +170,23 @@ min_bump_seam    = 0.5;  // least solid skirt between the seam and a dimple
 $fn = smooth;
 wall = 2*lip_t + clearance;     // side wall: lip + clearance + skirt
 r    = r_in + wall;             // outer corner radius
-ri   = r_in;
 L  = inner_l + 2*wall;
 W  = inner_w + 2*wall;
 H  = inner_h + 2*floor_t;       // total closed height
 long_x = inner_l >= inner_w;    // long walls run along X (dots, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its lip)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
+
+// Lid window, in lid print coordinates (lid upside down, z up from its outer
+// face). Plan sizes are [along X, along Y].
+win_pane   = long_x ? [window_pane_l, window_pane_w] : [window_pane_w, window_pane_l];
+win_open   = win_pane - 2*[window_overlap, window_overlap];          // see-through opening
+win_pocket = win_pane + 2*[window_clear, window_clear];
+win_pocket_h = ceil((window_pane_t + 0.1) / layer_h) * layer_h;     // layer-aligned
+win_pause_z  = window_skin + win_pocket_h;                         // pocket top: pause here
+// lid top thickness: floor_t, or the whole window stack (skin, pocket, skin)
+lid_top_t = window ? max(floor_t, win_pause_z + window_skin) : floor_t;
+win_boss  = lid_top_t - floor_t;                                  // how much lower the lid's ceiling sits
 
 assert(search([part], ["both", "box", "lid", "assembled", "inlay", "divider", "stand"])[0] != [],
        str("Unknown part \"", part, "\"; use both, box, lid, assembled, inlay, divider or stand"));
@@ -168,10 +199,13 @@ assert(divider_gap_w > 0 && divider_gap_h > 0 && divider_t > 0, "Divider gaps an
 assert(r_in > 0, "r_in must be > 0");
 assert(r_edge > 0 && r_edge < r, "r_edge must be between 0 and the outer corner radius");
 assert(H >= 2*r_edge, "Box too short for this edge bevel");
-assert(inner_h >= 2*ri, "Inside too short for this radius");
-assert(seam_h >= floor_t + ri, "lid_h + overlap_h too tall for this box");
-assert(lid_h > floor_t + ri + clearance, "Lid too short above the box's lip");
+assert(inner_h >= 2*r_in, "Inside too short for this radius");
+assert(seam_h >= floor_t + r_in, "lid_h + overlap_h too tall for this box");
+assert(lid_h > floor_t + r_in + clearance, "Lid too short above the box's lip");
 assert(engrave_depth < floor_t, "Engraving would cut through the lid ceiling");
+assert(!window || engrave_text == "" ||
+       (long_x ? inner_w : inner_l)/2 - engrave_inset - engrave_size - 1 > win_pocket[long_x ? 1 : 0]/2,
+       "Window pane runs under the signature; use a narrower pane or move the engraving");
 assert(!bump || bump_d >= PI*bump_h, "bump_d must be at least pi*bump_h (keeps dot slopes <= 45 degrees)");
 assert(!bump || bump_gap > 2*clearance, "bump_gap too small; dimples would merge");
 assert(bump_arc >= 0, "bump_arc must be >= 0");
@@ -183,6 +217,17 @@ assert(!bump || bump_holes || lip_t - bump_h >= min_skirt_groove,
        "Dimples would leave the lid skirt too thin; lower bump_h, raise lip_t or use bump_holes");
 assert(!bump || !bump_holes || bump_h <= clearance + lip_t - 0.2,
        "Dots would stick out past the lid's outer surface; lower bump_h");
+assert(!window || (win_open[0] > 0 && win_open[1] > 0), "Window pane smaller than twice its overlap");
+assert(!window || (win_pocket[0] <= inner_l - 2*(r_in + 1) && win_pocket[1] <= inner_w - 2*(r_in + 1)),
+       "Window pane doesn't fit inside the lid; use a smaller pane");
+assert(!window || lid_top_t < lid_h - clearance,
+       "Thickened lid top would hit the box's lip; raise lid_h or use a thinner pane / skin");
+assert(!window || win_boss < divider_gap_h - 1,
+       "Thickened lid top would hit the divider cards' tops; use a thinner pane / skin or a bigger divider_gap_h");
+if (window)
+    echo(str("WINDOW: pane ", window_pane_l, " x ", window_pane_w, " x ", window_pane_t,
+             " mm; pause the lid print when it reaches Z = ", win_pause_z,
+             " mm (before the layer that starts there), drop the pane in, resume"));
 
 
 // ============================================================ generic helpers
@@ -255,12 +300,12 @@ module above(z) { translate([-L, -W, z])  cube([2*L, 2*W, H]); }
 // ================================================================ base solids
 
 module outer()  { bevel_box(L, W, H, r, r_edge); }
-module cavity() { translate([0, 0, floor_t]) round_box(inner_l, inner_w, inner_h, ri); }
+module cavity() { translate([0, 0, floor_t]) round_box(inner_l, inner_w, inner_h, r_in); }
 module shell()  { difference() { outer(); cavity(); } }
 
 // Plan outline of the cavity's vertical walls, grown outward by d.
 // d = lip_t is the lip's outer face; lip_t + clearance the skirt's inner face.
-module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, ri + d); }
+module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, r_in + d); }
 
 
 // ================================================================== snap dots
@@ -294,8 +339,8 @@ module bumps(g) {
 // lip face: the dot's base diameter plus clearance all round, so the whole
 // dome drops in.
 module dot_hole(s) {
-    translate([0, -1, 0]) rotate([-90, 0, 0])
-        cylinder(d = s*bump_d + 2*clearance, h = lip_t + clearance + 2);
+    translate([0, -overcut, 0]) rotate([-90, 0, 0])
+        cylinder(d = s*bump_d + 2*clearance, h = lip_t + clearance + 2*overcut);
 }
 
 // One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0:
@@ -327,19 +372,19 @@ module engrave_2d() {
 }
 
 // Text cut down into the inside ceiling (print coordinates; the ceiling's
-// inner face is at z = floor_t)
+// inner face is at z = lid_top_t)
 module engraving() {
     if (engrave_text != "")
-        translate([0, 0, floor_t - engrave_depth])
+        translate([0, 0, lid_top_t - engrave_depth])
             linear_extrude(engrave_depth + e)
                 engrave_2d();
 }
 
 // Positive filler for the engraving: exactly fills the text cavity
-// (z = floor_t - engrave_depth to floor_t), for a second filament.
+// (z = lid_top_t - engrave_depth to lid_top_t), for a second filament.
 module inlay() {
     if (engrave_text != "")
-        translate([0, 0, floor_t - engrave_depth])
+        translate([0, 0, lid_top_t - engrave_depth])
             linear_extrude(engrave_depth)
                 engrave_2d();
 }
@@ -381,12 +426,33 @@ module lid() {
 }
 
 // Lid flipped top-down for printing, sitting on z = 0, with the signature
-// cut into its inside ceiling
+// cut into its inside ceiling and (optionally) the window
 module lid_print() {
     difference() {
-        translate([0, 0, H]) rotate([180, 0, 0]) lid();
+        union() {
+            translate([0, 0, H]) rotate([180, 0, 0]) lid();
+            if (window) lid_top_fill();
+        }
         engraving();
+        if (window) window_cuts();
     }
+}
+
+// Window, in lid print coordinates. The lid top is thickened to lid_top_t
+// across the whole inside (filling the cavity up to there), so the plastic
+// over the pane is flush with the ceiling. Sharp-cornered pocket (the pane is
+// a plain rectangle); the see-through opening's corners are rounded.
+module lid_top_fill() {
+    intersection() {
+        translate([0, 0, H]) rotate([180, 0, 0]) cavity();
+        translate([-L, -W, floor_t - e]) cube([2*L, 2*W, lid_top_t - floor_t + e]);
+    }
+}
+module window_cuts() {
+    translate([0, 0, window_skin]) linear_extrude(win_pocket_h)
+        square(win_pocket, center = true);
+    translate([0, 0, -overcut]) linear_extrude(lid_top_t + 2*overcut)
+        rrect(win_open[0], win_open[1], window_round);
 }
 
 // Where the lid sits in "both": beside the box's long side, for a squarer
@@ -600,11 +666,8 @@ else if (part == "divider") divider();
 else if (part == "stand") stand();
 else if (part == "assembled") {
     box();
-    color("orange", 0.6)
-        difference() {
-            lid();
-            translate([0, 0, H]) rotate([180, 0, 0]) engraving();
-        }
+    // flipping the print-ready lid back over puts it in place, window and all
+    color("orange", 0.6) translate([0, 0, H]) rotate([180, 0, 0]) lid_print();
 }
 else {
     box();
