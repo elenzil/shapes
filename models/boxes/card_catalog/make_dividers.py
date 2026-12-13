@@ -30,9 +30,9 @@ single source of parameters):
              wheels) stay straight and the big wheels swell most.
 
 Each card is written to cards/ as a standalone .scad (the record: outline +
-hole list, no dependency on rounded_box.scad, so it never changes later) and
-the .stl exported from it:
-    cards/card_<w>_<h>_<t>_<seed>_<n>.scad / .stl
+hole list, no dependency on rounded_box.scad, so it never changes later),
+and the .stl exported from it goes to out/<preset>/cards/:
+    cards/card_<w>_<h>_<t>_<seed>_<n>.scad, out/full/cards/card_..._<n>.stl
     e.g. card_88mm_135mm_0p8mm_01234_2.scad  ('p' = decimal point)
 
 One 5-digit seed per run (drawn from the clock unless --seed is given); card n
@@ -53,7 +53,8 @@ import time
 from array import array
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CARDS = os.path.join(HERE, "cards")
+CARDS = os.path.join(HERE, "cards")              # card .scad files (the records, tracked)
+OUT = os.path.join(HERE, "out")                  # exports (ignored): out/<preset>/cards/
 OPENSCAD_DEFAULT = os.path.expanduser("~/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD")
 
 GRID = 0.25   # mm: coarse search grid for the next hole's center
@@ -70,7 +71,8 @@ def load_preset(name):
                      "divider_t", "hole_gap", "hole_edge", "hole_min_d", "hole_max_frac",
                      "spoke_w", "spoke_gap", "spoke_fillet",
                      "spoke_wiggle", "spoke_waves", "spoke_bulge", "spoke_bulge_at",
-                     "spoke_bulge_from")}
+                     "spoke_bulge_from")} | {
+        k: sets[name][k] for k in ("hole_shape",) if k in sets[name]}
 
 
 def largest_prime_at_most(k):
@@ -174,11 +176,251 @@ class Packer:
         return self.holes
 
 
+# ------------------------------------------------------------------ polygons
+#
+# Regular polygon (n sides, circumradius R, centre (cx, cy)), oriented by th:
+# the direction from the centre to the middle of its first edge. Everything
+# below is O(1) per query by folding a direction into one edge's sector.
+
+PRIMES = [p for p in range(3, 200) if all(p % f for f in range(2, int(p ** 0.5) + 1))]
+
+
+def poly_dist(px, py, cx, cy, R, n, th):
+    """Signed distance from a point to a regular polygon (negative inside)."""
+    dx, dy = px - cx, py - cy
+    r = math.hypot(dx, dy)
+    if r == 0:
+        return -R * math.cos(math.pi / n)
+    sector = 2 * math.pi / n
+    phi = (math.atan2(dy, dx) - th + math.pi / n) % sector - math.pi / n
+    x, y = r * math.cos(phi), abs(r * math.sin(phi))
+    a, hs = R * math.cos(math.pi / n), R * math.sin(math.pi / n)
+    if y <= hs:
+        return x - a                  # nearest feature is this sector's edge (inside: < 0)
+    return math.hypot(x - a, y - hs)  # beyond the end of the edge: nearest is the corner (always outside)
+
+
+def poly_support(R, n, th, ux, uy):
+    """max over the polygon (centred at 0) of p . u, for unit u."""
+    sector = 2 * math.pi / n
+    # vertices sit at th + pi/n + k*sector; fold u's angle to the nearest one
+    psi = (math.atan2(uy, ux) - th - math.pi / n + sector / 2) % sector - sector / 2
+    return R * math.cos(psi)
+
+
+def poly_vertices(cx, cy, R, n, th):
+    return [(cx + R * math.cos(th + math.pi / n + 2 * math.pi * k / n),
+             cy + R * math.sin(th + math.pi / n + 2 * math.pi * k / n)) for k in range(n)]
+
+
+class Shape:
+    """A placed hole: a circle (n < 3) or a regular polygon (n >= 3)."""
+    __slots__ = ("x", "y", "R", "n", "th")
+
+    def __init__(self, x, y, R, n, th):
+        self.x, self.y, self.R, self.n, self.th = x, y, R, n, th
+
+    def is_poly(self):
+        return self.n >= 3
+
+    def dist(self, px, py):
+        if self.is_poly():
+            return poly_dist(px, py, self.x, self.y, self.R, self.n, self.th)
+        return math.hypot(px - self.x, py - self.y) - self.R
+
+    def support(self, ux, uy):
+        s = self.x * ux + self.y * uy
+        return s + (poly_support(self.R, self.n, self.th, ux, uy) if self.is_poly() else self.R)
+
+    def normals(self):
+        return [(math.cos(self.th + 2 * math.pi * k / self.n),
+                 math.sin(self.th + 2 * math.pi * k / self.n)) for k in range(self.n)]
+
+
+def shapes_clear(a, b, gap):
+    """True if shapes a and b are at least gap apart (exact for circles and
+    convex polygons)."""
+    d = math.hypot(a.x - b.x, a.y - b.y)
+    if d - a.R - b.R >= gap:                       # bounding circles already clear
+        return True
+    if not a.is_poly() and not b.is_poly():
+        return d - a.R - b.R >= gap
+    if not a.is_poly():
+        a, b = b, a                                # a is the polygon
+    if not b.is_poly():
+        return a.dist(b.x, b.y) - b.R >= gap
+    # two polygons: separated (SAT on both shapes' edge normals)?
+    for ux, uy in a.normals() + b.normals():
+        if a.support(ux, uy) < -b.support(-ux, -uy) or b.support(ux, uy) < -a.support(-ux, -uy):
+            break
+    else:
+        return False                               # overlapping
+    # disjoint convex polygons: the distance is from a vertex of one to the other
+    m = min(min(b.dist(vx, vy) for vx, vy in poly_vertices(a.x, a.y, a.R, a.n, a.th)),
+            min(a.dist(vx, vy) for vx, vy in poly_vertices(b.x, b.y, b.R, b.n, b.th)))
+    return m >= gap
+
+
+def poly_spokes(R, p):
+    """Spokes (= sides) for a polygon hole of circumradius R: the largest prime
+    n >= 3 whose side leaves >= spoke_gap between spokes (side - spoke_w);
+    0 if not even a triangle qualifies."""
+    best = 0
+    for n in PRIMES:
+        if 2 * R * math.sin(math.pi / n) - p["spoke_w"] >= p["spoke_gap"]:
+            best = n
+        else:
+            break
+    return best
+
+
+def poly_R_range(n, p):
+    """Circumradii for which poly_spokes() gives exactly n: [lo, hi)."""
+    i = PRIMES.index(n)
+    g = p["spoke_gap"] + p["spoke_w"]
+    lo = g / (2 * math.sin(math.pi / n))
+    hi = g / (2 * math.sin(math.pi / PRIMES[i + 1]))
+    return lo, hi
+
+
+class PolyPacker(Packer):
+    """Greedy packing where holes with >= 3 spokes are regular polygons (one
+    side per spoke) and smaller ones circles. Each new hole is the largest
+    that fits against the real shapes already placed - not their bounding
+    circles: the clearance grid holds the distance to the actual shapes, and
+    each candidate spot tries several rotations and the spoke counts its size
+    could have, growing the polygon until it touches something."""
+
+    CANDIDATES = 24     # spots tried per hole
+    ROTATIONS = 12      # rotations tried per spot (within one sector)
+
+    def __init__(self, w, h, edge, gap, rng, p):
+        super().__init__(w, h, edge, gap, rng)
+        self.p = p
+        self.shapes = []
+
+    def clearance(self, x, y):
+        c = self.edge_clear(x, y)
+        for s in self.shapes:
+            c = min(c, s.dist(x, y) - self.gap)
+        return c
+
+    def add_shape(self, s):
+        reach = s.R + self.gap + max(self.clear)
+        self.shapes.append(s)
+        x0, x1 = max(0, int((s.x - reach) / GRID)), min(self.nx - 1, int((s.x + reach) / GRID) + 1)
+        y0, y1 = max(0, int((s.y - reach) / GRID)), min(self.ny - 1, int((s.y + reach) / GRID) + 1)
+        clear, nx, gap = self.clear, self.nx, self.gap
+        for iy in range(y0, y1 + 1):
+            py, row = iy * GRID, iy * nx
+            for ix in range(x0, x1 + 1):
+                i = row + ix
+                c = s.dist(ix * GRID, py) - gap
+                if c < clear[i]:
+                    clear[i] = c
+
+    def fits(self, cand):
+        e = self.edge
+        if (cand.support(1, 0) > self.w - e or -cand.support(-1, 0) < e or
+                cand.support(0, 1) > self.h - e or -cand.support(0, -1) < e):
+            return False
+        return all(shapes_clear(cand, s, self.gap) for s in self.shapes)
+
+    def grow(self, x, y, n, th, lo, hi):
+        """Largest circumradius in [lo, hi] for an n-gon at (x, y), rotation th."""
+        if not self.fits(Shape(x, y, lo, n, th)):
+            return None
+        for _ in range(14):
+            mid = (lo + hi) / 2
+            if self.fits(Shape(x, y, mid, n, th)):
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    def best_at(self, x, y):
+        """Largest consistent hole centred at (x, y): (R, n, th) or None."""
+        c = self.clearance(x, y)
+        if c <= 0:
+            return None
+        best = None
+        if poly_spokes(c, self.p) < 3:              # a circle can sit here
+            best = (c, 0, 0.0)
+        for n in PRIMES:
+            lo_n, hi_n = poly_R_range(n, self.p)
+            if lo_n > c / math.cos(math.pi / n):     # can't be this big here
+                break
+            hi = min(c / math.cos(math.pi / n), hi_n - 1e-6)
+            lo = max(c, lo_n)
+            if lo > hi:
+                continue
+            sector = 2 * math.pi / n
+            for k in range(self.ROTATIONS):
+                th = sector * (k + self.rng.random() * 0.5) / self.ROTATIONS
+                R = self.grow(x, y, n, th, lo, hi)
+                if R is not None and (best is None or R > best[0] + 1e-9):
+                    best = (R, n, th)
+        return best
+
+    def next_hole(self, r_min, r_max):
+        clear = self.clear
+        top = max(clear)
+        if top < r_min:
+            return False
+        # candidate spots: highest clearance first, spread out (no two closer
+        # than a third of the best clearance), down to half the best - a
+        # polygon can be up to twice its incircle-limited clearance
+        order = sorted(range(len(clear)), key=clear.__getitem__, reverse=True)
+        spots, sep2 = [], (top / 3) ** 2
+        for i in order:
+            if clear[i] < top / 2 or len(spots) >= self.CANDIDATES:
+                break
+            x, y = (i % self.nx) * GRID, (i // self.nx) * GRID
+            if all((x - sx) ** 2 + (y - sy) ** 2 >= sep2 for sx, sy in spots):
+                spots.append((x, y))
+        results = []
+        for x, y in spots:
+            b = self.best_at(x, y)
+            if b:
+                results.append((b[0], x, y, b[1], b[2]))
+        if not results:
+            clear[order[0]] = -1
+            return True
+        R_best = max(r[0] for r in results)
+        R, x, y, n, th = self.rng.choice([r for r in results if r[0] >= R_best - TIE])
+        R, x, y, n, th = self.polish(R, x, y, n, th)
+        if R < r_min:
+            clear[(int(round(y / GRID))) * self.nx + int(round(x / GRID))] = -1
+            return True
+        self.add_shape(Shape(x, y, min(R, r_max / math.cos(math.pi / n)) if n else min(R, r_max), n, th))
+        return True
+
+    def polish(self, R, x, y, n, th):
+        """Nudge the winner's centre to grow it a little more."""
+        step = GRID / 2
+        while step > 0.01:
+            moved = False
+            for dx, dy in ((step, 0), (-step, 0), (0, step), (0, -step)):
+                b = self.best_at(x + dx, y + dy)
+                if b and b[0] > R + 1e-6:
+                    R, n, th = b
+                    x, y, moved = x + dx, y + dy, True
+                    break
+            if not moved:
+                step /= 2
+        return R, x, y, n, th
+
+    def pack(self, r_min, r_max):
+        while self.next_hole(r_min, r_max):
+            pass
+        return self.shapes
+
+
 def card_scad(p, preset, seed, n, w, h, wheels):
     # diameters rounded DOWN to the written precision, so rounding never eats
     # into the gaps
-    rows = ",\n".join(f"    [{x:8.3f}, {y:8.3f}, {math.floor(2*r*1000 - 2)/1000:7.3f}, {k:3d}, {a:7.3f}, {c:2d}]"
-                      for x, y, r, k, a, c in wheels)
+    rows = ",\n".join(f"    [{x:8.3f}, {y:8.3f}, {math.floor(2*r*1000 - 2)/1000:7.3f}, {k:3d}, {a:7.3f}, {c:2d}, {kind}]"
+                      for x, y, r, k, a, c, kind in wheels)
     return f"""// Divider card for the card catalog box - generated by make_dividers.py.
 // Standalone: edit or re-export freely; it does not read rounded_box.scad.
 // preset "{preset}", seed {seed:05d}, card {n}, {time.strftime('%Y-%m-%d %H:%M')}
@@ -198,11 +440,14 @@ waves   = {p['spoke_waves']:g};   // half-waves... 0.5 = swept, 1 = bowed, 2 = S
 bulge   = {p['spoke_bulge']:g};   // swell at the crest, in mm per mm of spoke length beyond bulge_from
 bulge_from = {p['spoke_bulge_from']:g};   // spokes shorter than this (mm) don't swell
 bulge_at = {p['spoke_bulge_at']:g};   // where the swell crests along the spoke (0 = ring, 1 = rim)
-min_hub_hole = 1;   // inner ring is solid if its hole would be smaller than this
+min_hub_hole = {p['hole_min_d']:g};   // inner ring is solid if its hole would be smaller than this (= hole_min_d)
 
-// [x, y, diameter, spokes, angle, curl]: x/y from the card's lower-left corner,
-// spokes = a prime (0 = plain hole), angle = rotation of the spokes,
-// curl = +1 / -1 direction of the spoke curve; largest first
+// [x, y, diameter, spokes, angle, curl, kind]: x/y from the card's lower-left
+// corner, spokes = a prime (0 = plain hole), angle = rotation of the spokes,
+// curl = +1 / -1 direction of the spoke curve, kind = 0 circle, 1 polygon
+// with spokes to its edge midpoints, 2 polygon with spokes to its corners
+// (polygons: one side per spoke, diameter across the corners, angle = the
+// direction of the first edge's midpoint); largest first
 holes = [
 {rows}
 ];
@@ -219,24 +464,36 @@ $fa = 2; $fs = 0.3;
 // touches the ring. (With f = 0 that is where the spoke edges meet.)
 // Curved spokes leave the ring at an angle phi, which narrows the gap
 // between them there by cos(phi), so the ring moves out to match.
-module wheel(d, n, a, curl) {{
+// Polygon wheels (kind 1, 2) have n sides; spokes run to the edge midpoints
+// (1) or the corners (2). The inner ring is always a circle.
+module wheel(d, n, a, curl, kind = 0) {{
     if (n < 2) circle(d = d);
     else {{
         f   = min(fillet, d / 12);
         phi = atan(wiggle * PI * waves);           // spoke angle off radial, at the ring
-        rh  = (f + spoke_w/2) / (sin(180 / n) * cos(phi)) - f;   // outer radius of the ring
+        rh  = (f + spoke_w/2) / (sin(180 / n) * cos(phi)) - f;   // where the ring meets the spokes
+        sa  = kind == 2 ? a + 180 / n : a;         // spoke directions start here
+        r1  = kind == 1 ? d/2 * cos(180 / n) : d/2;   // spoke length: to the edge midpoint or corner/rim
+        // the openings get their fillets; the hub hole is a plain circle cut
+        // separately, so a small one isn't erased by the rounding offsets
         offset(r = f) offset(delta = -f) difference() {{
-            circle(d = d);
-            rotate(a) for (i = [0:n-1]) rotate(i * 360 / n)
+            outline(d, n, a, kind);
+            rotate(sa) for (i = [0:n-1]) rotate(i * 360 / n)
                 if (wiggle == 0 && bulge == 0) translate([rh - spoke_w/2, -spoke_w/2]) square([d, spoke_w]);
-                else spoke(rh - spoke_w/2, d/2, curl, n);
-            difference() {{
-                circle(r = rh);
-                if (2 * (rh - spoke_w) >= min_hub_hole) circle(r = rh - spoke_w);
-            }}
+                else spoke(rh - spoke_w/2, r1, curl, n);
+            circle(r = rh);
         }}
+        if (2 * (rh - spoke_w) >= min_hub_hole) circle(r = rh - spoke_w);
     }}
 }}
+
+// Hole outline: a circle (kind 0) or a regular n-gon with corners on the
+// circle of diameter d, first edge's midpoint at angle a.
+module outline(d, n, a, kind) {{
+    if (kind == 0) circle(d = d);
+    else rotate(a + 180 / n) circle(d = d, $fn = n);
+}}
+
 
 // One spoke along +x, from radius r0 (inside the ring) to just past the rim
 // r1 (one of n), curved by wiggle/waves and widened by bulge: a chain of
@@ -263,20 +520,25 @@ linear_extrude(card_t)
     difference() {{
         translate([corner, corner]) offset(r = corner)
             square([card_w - 2*corner, card_h - 2*corner]);
-        for (c = holes) translate([c[0], c[1]]) wheel(c[2], c[3], c[4], c[5]);
+        for (c = holes) translate([c[0], c[1]]) wheel(c[2], c[3], c[4], c[5], c[6]);
     }}
 """
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--preset", default="resistor cards")
+    ap.add_argument("--preset", default="full")
     ap.add_argument("--count", type=int, default=1)
     ap.add_argument("--seed", type=int, help="5-digit run seed (default: from the clock)")
     ap.add_argument("--no-stl", action="store_true", help="write only the .scad files")
+    ap.add_argument("--out", help="write .scad and .stl here instead of cards/ and out/cards/")
+    ap.add_argument("--shape", choices=("circle", "polygon"),
+                    help="override the preset's hole_shape")
     a = ap.parse_args()
 
     p = load_preset(a.preset)
+    if a.shape:
+        p["hole_shape"] = a.shape
     w = p["inner_w"] - p["divider_gap_w"]
     h = p["inner_h"] - p["divider_gap_h"]
     seed = a.seed if a.seed is not None else random.Random(time.time_ns()).randrange(100000)
@@ -286,11 +548,15 @@ def main():
     if 2 * r_max < p["hole_min_d"]:
         sys.exit("Card too small for even one hole with these margins")
 
-    os.makedirs(CARDS, exist_ok=True)
+    slug = "".join(ch if ch.isalnum() else "_" for ch in a.preset.lower()).strip("_")
+    scad_dir, stl_dir = (a.out, a.out) if a.out else (CARDS, os.path.join(OUT, slug, "cards"))
+    os.makedirs(scad_dir, exist_ok=True)
+    os.makedirs(stl_dir, exist_ok=True)
     base = f"card_{mm(w)}_{mm(h)}_{mm(p['divider_t'])}_{seed:05d}"
     names = [f"{base}_{n}" for n in range(1, a.count + 1)]
-    clash = [f for nm in names for f in (nm + ".scad", nm + ".stl")
-             if os.path.exists(os.path.join(CARDS, f))]
+    clash = [path for nm in names
+             for path in (os.path.join(scad_dir, nm + ".scad"), os.path.join(stl_dir, nm + ".stl"))
+             if os.path.exists(path)]
     if clash:
         sys.exit(f"Refusing to overwrite: {', '.join(clash)} (try another --seed)")
 
@@ -299,19 +565,29 @@ def main():
     for n, nm in enumerate(names, 1):
         t0 = time.time()
         rng = random.Random(f"{seed}-{n}")
-        holes = Packer(w, h, p["hole_edge"], p["hole_gap"], rng).pack(p["hole_min_d"] / 2, r_max)
         curl_rng = random.Random(f"{seed}-{n}-curl")   # separate stream: older cards still reproduce
         wheels = []
-        for x, y, r in holes:
-            k = spokes(r, p)
-            wheels.append((x, y, r, k, rng.uniform(0, 360 / k) if k else 0,
-                           curl_rng.choice((1, -1))))
-        scad = os.path.join(CARDS, nm + ".scad")
+        if p["hole_shape"] == "polygon":
+            style_rng = random.Random(f"{seed}-{n}-style")
+            for sh in PolyPacker(w, h, p["hole_edge"], p["hole_gap"], rng, p).pack(p["hole_min_d"] / 2, r_max):
+                if sh.is_poly():                        # spokes to edge midpoints (1) or corners (2), at random
+                    kind, k, ang = style_rng.choice((1, 2)), sh.n, math.degrees(sh.th)
+                else:                                   # small holes stay circles: 2 spokes or none
+                    kind, k = 0, (2 if spokes(sh.R, p) >= 2 else 0)
+                    ang = rng.uniform(0, 180) if k else 0
+                wheels.append((sh.x, sh.y, sh.R, k, ang, curl_rng.choice((1, -1)), kind))
+        else:
+            holes = Packer(w, h, p["hole_edge"], p["hole_gap"], rng).pack(p["hole_min_d"] / 2, r_max)
+            for x, y, r in holes:
+                k = spokes(r, p)
+                wheels.append((x, y, r, k, rng.uniform(0, 360 / k) if k else 0,
+                               curl_rng.choice((1, -1)), 0))
+        scad = os.path.join(scad_dir, nm + ".scad")
         with open(scad, "w") as f:
             f.write(card_scad(p, a.preset, seed, n, w, h, wheels))
-        msg = f"{nm}: {len(holes)} holes, {time.time() - t0:.1f} s"
+        msg = f"{nm}: {len(wheels)} holes, {time.time() - t0:.1f} s"
         if not a.no_stl:
-            r = subprocess.run([openscad, "-o", os.path.join(CARDS, nm + ".stl"),
+            r = subprocess.run([openscad, "-o", os.path.join(stl_dir, nm + ".stl"),
                                 "--export-format", "binstl", "--backend=manifold", scad],
                                capture_output=True, text=True)
             bad = [l for l in (r.stdout + r.stderr).splitlines() if "WARNING:" in l or "ERROR:" in l]
@@ -320,6 +596,9 @@ def main():
                 sys.exit(1)
             msg += " + stl"
         print(msg)
+    if not a.no_stl:
+        sys.stdout.flush()
+        subprocess.run([sys.executable, os.path.join(HERE, "make_preview.py"), stl_dir])
 
 
 if __name__ == "__main__":

@@ -1,33 +1,39 @@
 # Project: card catalog box (OpenSCAD, FDM)
 
 Parametric rounded box with a slip-on lid, for FDM printing; currently used as
-a card catalog for envelopes ("resistor cards"). Started 2026-12-04 from a
+a card catalog for envelopes ("full"). Started 2026-12-04 from a
 claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 
 ## Files
-- `rounded_box.scad` - the model. Its defaults equal the "resistor cards" preset.
-- `rounded_box.json` - Customizer presets: "resistor cards" (the real box,
+- `rounded_box.scad` - the model. Its defaults equal the "full" preset (renamed from "resistor cards" 2026-12-13).
+- `rounded_box.json` - Customizer presets: "full" (the real box,
   140 x 91 x 140 inside), "short full" (same footprint and full 20 mm joint,
-  inside height cut to 24 - cheap full-size fit test) and "test print"
+  inside height cut to 24 - cheap full-size fit test) and "small test"
   (45 x 20 x 23 inside, for quick fit tests). This JSON is the single list of
   presets - export_all.sh reads it. Every preset lists every parameter; keep
   them complete when adding or renaming parameters (renames break preset
   keys - migrate them).
-- `export_all.sh [outdir] [format]` - exports box/lid/inlay and one stand per
-  stand_style (binary STL) for every preset in the JSON, named from the preset: "short full" ->
-  `short_full_box.stl` etc. Fails loudly on any WARNING/ERROR and lists stray
-  STLs no preset makes. Takes ~3 s.
-- `make_dividers.py [--preset P] [--count N] [--seed S] [--no-stl]` - divider
+- `export_all.sh [--all] [--out DIR] [--format F] [PRESET ...]` - exports
+  box/lid/inlay (binary STL) to `out/<preset>/{box,lid,inlay}.stl`; default
+  preset: full only (user: "for now just focus on Full"); --all for every
+  preset in the JSON. Fails loudly on WARNING/ERROR; flags strays. Divider
+  stands are NOT exported (user, 2026-12-13: think them through first).
+- `make_dividers.py [--preset P] [--count N] [--seed S] [--no-stl] [--shape S] [--out DIR]` - divider
   cards with randomly packed round holes, written to `cards/` as standalone
   .scad (tracked in git: the record of each card) + .stl (ignored). Names:
   `card_<w>_<h>_<t>_<seed>_<n>`, numbers as mm with 'p' for the decimal point
   (`card_88mm_135mm_0p8mm_01234_2`). Pure Python (no numpy - user prefers
   not to install it). Never overwrites.
-- `scratch/` (gitignored) - renders, test exports, and `scratch/verify/`:
-  `export.sh <dir>` = export_all.sh into <dir> as ASCII (all presets);
-  `compare.py <dirA> <dirB>` reports identical / metrics / boolean
-  symmetric-difference volume. Use it to prove refactors don't change output.
-- STL/3MF exports are gitignored.
+- `make_preview.py DIR ...` - renders DIR/preview.png: every STL in DIR laid
+  out in a row (top view if all flat, else angled). export_all.sh and
+  make_dividers.py call it, so each out/ folder has a preview (user request).
+- `scratch/` (gitignored) - throwaway renders and checks; currently absent.
+- All exports go to `out/` (gitignored; user wants the folder root tidy),
+  one folder per preset: `out/full/box.stl` ..., card STLs in
+  `out/full/cards/` (make_dividers.py uses out/<preset>/cards/). Card .scad
+  records stay in `cards/` (tracked). The user deleted `scratch/` on
+  2026-12-13, so the old verify tooling (export.sh / compare.py) is gone;
+  recreate it in scratch if a refactor needs proving again.
 - `abandoned/rounded_box_fc.py` - FreeCAD (OCC) port, abandoned 2026-12-06 at
   the user's request; stale (predates the dots) and won't run as-is. Lesson
   learned: OCC booleans fail silently on near-tangent contact (ridge troughs,
@@ -36,11 +42,11 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 ## Command line
 OpenSCAD: `~/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD` (2026 snapshot;
 user also has it on PATH). Use `--backend=manifold` (fast). Example:
-`OpenSCAD -o out.stl --export-format binstl --backend=manifold -p rounded_box.json -P "test print" -D 'part="box"' rounded_box.scad`
+`OpenSCAD -o out.stl --export-format binstl --backend=manifold -p rounded_box.json -P "small test" -D 'part="box"' rounded_box.scad`
 Always export user-facing STLs as binary (`--export-format binstl`); ASCII only
-for scratch/verify (compare.py parses ASCII).
-Export user-facing prints as three separate STLs - `<name>_box.stl`,
-`<name>_lid.stl`, `<name>_inlay.stl` - never the combined "both" (the lid
+for throwaway comparisons.
+Export user-facing prints as three separate STLs - `box.stl`, `lid.stl`,
+`inlay.stl` in `out/<preset>/` - never the combined "both" (the lid
 gets ironing for the signature; the box doesn't need it).
 **After ANY change to rounded_box.scad or rounded_box.json, run
 `./export_all.sh`** - every preset, not just the one about to be printed.
@@ -48,6 +54,9 @@ gets ironing for the signature; the box doesn't need it).
 only the preset being printed was re-exported, and the others were only
 build-checked into scratch - which looked like an export but wasn't.)
 Top-level variables are evaluated in order: define before use.
+-P presets only apply to the file being run: a scratch .scad that
+`include`s rounded_box.scad silently gets the defaults. Pass the preset's
+values with -D instead.
 
 ## Design as built
 - Inputs are INSIDE dimensions (inner_l, inner_w, inner_h) plus lip_t,
@@ -87,6 +96,14 @@ Top-level variables are evaluated in order: define before use.
   insufficient at 1.6 skirt), so lip = skirt = 1.7 (wall 3.6), 1.0 behind the
   crest dimple; min_skirt_groove (0.8) guards it. Stiffer walls -> firmer
   click; if it's a hassle, lower bump_h.
+  2026-12-12 full box print: detents weak AND dimples still showed through
+  the 1.7 skirt (1.0 behind the crest dimple). Taller dots would make that
+  worse, so: bump_holes = true cuts round holes through the skirt instead
+  of dimples (dot_hole(): dot base diameter + 2*clearance), so the whole dot
+  drops in - nothing to show through, crisper click, dots may be up to
+  clearance + lip_t - 0.2 tall. Testing via presets "small test holes 0.8/1.0/1.2"
+  (test print + holes, crest bump_h 0.8/1.0/1.2); main presets keep dimples
+  (bump_holes false) until a winner is picked. Delete the losing presets.
 - Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
   bottom-right corner looking into the lid, engrave_inset from the inside
   walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate
@@ -95,7 +112,7 @@ Top-level variables are evaluated in order: define before use.
   helps), so no mirroring. `part="inlay"` is aligned with the lid part; load
   lid + inlay together. F5 preview shows it in red.
 - Divider cards: (inner_w - divider_gap_w) x (inner_h - divider_gap_h) x
-  divider_t (88 x 135 x 0.8 for resistor cards; taller than the box piece on
+  divider_t (88 x 135 x 1.0 for resistor cards - 0.8 felt thin; taller than the box piece on
   purpose - they stand up under the lid like catalog tabs), corners r_in so
   the bottom ones sit in the floor fillet; print flat. Holes, by
   make_dividers.py: greedily the largest hole that fits anywhere, capped at
@@ -124,6 +141,26 @@ Top-level variables are evaluated in order: define before use.
   default 0 = straight - user found only a gentle sweep OK, chose straight.
   Each wheel's curl direction comes from Random(f"{seed}-{n}-curl"), a
   separate stream, so older seeds still reproduce.
+  Polygon holes (2026-12-13, hole_shape = "polygon" - now the default):
+  holes with >= 3 spokes are regular n-gons, one side per spoke (n = largest
+  prime with side - spoke_w >= spoke_gap); 2-spoke and plain holes stay
+  circles. Each polygon wheel randomly sends its spokes to edge midpoints or
+  corners (Random(f"{seed}-{n}-style")). The inner ring is always a circle
+  (user's call; an n-gon ring's corners poked into midpoint-triangle openings
+  and made heart-shaped dips). The hub hole is cut after the fillet offsets
+  (they used to erase hub holes narrower than 2*fillet - 5-gons came out
+  solid); the smallest hub hole = hole_min_d.
+  PolyPacker sizes every hole against the ACTUAL shapes (user requirement),
+  not bounding circles: the clearance grid stores true distance to the
+  shapes (O(1) regular-polygon distance by folding into one edge sector);
+  per hole it tries the 24 best spread-out spots x 12 rotations x every
+  spoke count consistent with the size (n must equal poly_spokes(R)), grows
+  each by bisection against an exact fits() test (support functions vs the
+  card edges; circle/polygon distance; SAT + vertex distance for polygon
+  pairs), keeps the biggest (random among ties) and polishes its centre.
+  ~4-5 s per card. Verified with an independent outline-sampling checker.
+  make_dividers.py --shape circle|polygon overrides the preset; --out DIR
+  writes elsewhere (previews). Circle mode is untouched: old seeds reproduce.
   Random spoke angle. Fillets (spoke_fillet 1.5, capped at d/12 per hole) where
   spokes meet rim and ring: offset(r=f) offset(delta=-f) on the openings.
   Python picks n and angle; the card .scad draws the wheel (module wheel()).

@@ -49,6 +49,9 @@ bump_arc     = 7;    // 0.5
 bump_gap     = 4;    // 0.5
 // keep dots at least this far from each end of a wall (corners don't flex)
 bump_margin  = 15;   // 0.5
+// lid gets round holes through the skirt instead of dimples: no thin skin to
+// show through, a crisper click, and room for taller dots
+bump_holes   = false;
 
 /* [Lid engraving - signature on the inside ceiling of the lid] */
 // leave empty for none
@@ -67,13 +70,16 @@ divider_gap_w = 3;    // 0.5
 // card is this much shorter than inner_h
 divider_gap_h = 5;    // 0.5
 // card thickness (a multiple of the layer height)
-divider_t     = 0.8;  // 0.05
+divider_t     = 1;    // 0.05
 // solid web between neighbouring holes
 hole_gap      = 1.5;  // 0.5
 // solid border between holes and the card edges
 hole_edge     = 4;    // 0.5
 // largest hole diameter, as a fraction of the card's smaller side
 hole_max_frac = 1;    // 0.05
+// hole outlines: circles, or regular polygons (one side per spoke; spokes to
+// edge midpoints or corners at random; 2-spoke and plain holes stay circles)
+hole_shape    = "polygon"; // [circle, polygon]
 // smallest hole diameter; packing stops when nothing this big fits
 hole_min_d    = 1.5;  // 0.5
 // each hole is a wheel: spokes this wide run from the rim to an inner ring
@@ -173,8 +179,10 @@ assert(bump_fade > 0 && bump_fade <= 1, "bump_fade must be in (0, 1]");
 assert(!bump || bump_z - bump_d/2 - clearance > min_bump_seam, "Dots too close to the seam; raise bump_z");
 assert(!bump || bump_z + bump_arc + bump_d/2 + clearance < overlap_h,
        "Dots above the lip; lower bump_z / bump_arc or raise overlap_h");
-assert(!bump || lip_t - bump_h >= min_skirt_groove,
-       "Dimples would leave the lid skirt too thin; lower bump_h or raise lip_t");
+assert(!bump || bump_holes || lip_t - bump_h >= min_skirt_groove,
+       "Dimples would leave the lid skirt too thin; lower bump_h, raise lip_t or use bump_holes");
+assert(!bump || !bump_holes || bump_h <= clearance + lip_t - 0.2,
+       "Dots would stick out past the lid's outer surface; lower bump_h");
 
 
 // ============================================================ generic helpers
@@ -278,7 +286,16 @@ module bumps(g) {
     f   = (long_x ? inner_w : inner_l)/2 + lip_t;   // lip outer face (= cavity_outline(lip_t))
     rotate([0, 0, long_x ? 0 : 90])
         for (m = [0, 1], d = dot_positions(len)) mirror([0, m, 0])
-            translate([d[0], f, seam_h + bump_z + d[1]]) dot(g, d[2]);
+            translate([d[0], f, seam_h + bump_z + d[1]])
+                if (g > 0 && bump_holes) dot_hole(d[2]); else dot(g, d[2]);
+}
+
+// Hole through the lid skirt for one dot (scale s), axis along +Y from the
+// lip face: the dot's base diameter plus clearance all round, so the whole
+// dome drops in.
+module dot_hole(s) {
+    translate([0, -1, 0]) rotate([-90, 0, 0])
+        cylinder(d = s*bump_d + 2*clearance, h = lip_t + clearance + 2);
 }
 
 // One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0:

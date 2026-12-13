@@ -1,24 +1,37 @@
 #!/usr/bin/env bash
-# Export box, lid, inlay and one STL per divider-stand style for every preset
-# in rounded_box.json (the one list of presets; the stand styles come from
-# the stand_style dropdown in rounded_box.scad). File names come from the
-# preset names:
-#   "short full" -> short_full_box.stl, short_full_lid.stl, short_full_inlay.stl,
-#                   short_full_stand_rail.stl, ...
+# Export box, lid and inlay STLs for presets in rounded_box.json (the one list
+# of presets), each preset into its own folder:
+#   out/full/box.stl, out/full/lid.stl, out/full/inlay.stl + preview.png
+# (preset "short full" -> out/short_full/...). Divider-card STLs from
+# make_dividers.py land in out/<preset>/cards/.
 #
-# usage: ./export_all.sh [outdir] [format]
-#   outdir  default: this folder
-#   format  default: binstl (asciistl for scratch/verify/compare.py)
+# usage: ./export_all.sh [--all] [--out DIR] [--format F] [PRESET ...]
+#   PRESET     presets to export (default: full)
+#   --all      every preset in rounded_box.json
+#   --out DIR  default: out/ (gitignored)
+#   --format   default: binstl (asciistl for comparing exports)
 #
 # Run it after ANY change to rounded_box.scad or rounded_box.json, so no
 # exported file is ever stale. Exits non-zero if any export fails or warns.
+# (Divider stands are not exported for now - still being designed.)
 set -euo pipefail
 shopt -s nullglob
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=${1:-$HERE}
-FORMAT=${2:-binstl}
-mkdir -p "$OUT"
+OUT=$HERE/out
+FORMAT=binstl
+ALL=0
+presets=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --all)    ALL=1 ;;
+        --out)    OUT=$2; shift ;;
+        --format) FORMAT=$2; shift ;;
+        -*)       echo "unknown option $1" >&2; exit 1 ;;
+        *)        presets+=("$1") ;;
+    esac
+    shift
+done
 
 OPENSCAD=${OPENSCAD:-$HOME/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD}
 if [ ! -x "$OPENSCAD" ]; then
@@ -26,46 +39,41 @@ if [ ! -x "$OPENSCAD" ]; then
 fi
 [ -n "$OPENSCAD" ] || { echo "OpenSCAD not found; set OPENSCAD=/path/to/openscad" >&2; exit 1; }
 
-presets=()
-while IFS= read -r p; do presets+=("$p"); done < <(
+known=()
+while IFS= read -r p; do known+=("$p"); done < <(
     python3 -c 'import json, sys
 for name in json.load(open(sys.argv[1]))["parameterSets"]: print(name)' "$HERE/rounded_box.json")
-[ ${#presets[@]} -gt 0 ] || { echo "No presets in rounded_box.json" >&2; exit 1; }
-
-# stand styles, from the Customizer dropdown:  stand_style = "rail"; // [rail, window, clips]
-styles=$(sed -nE 's/^stand_style *=.*\/\/ *\[([^]]*)\].*/\1/p' "$HERE/rounded_box.scad" | tr -d ' ' | tr ',' ' ')
-[ -n "$styles" ] || { echo "Can't find the stand_style list in rounded_box.scad" >&2; exit 1; }
-jobs=(box lid inlay)
-for st in $styles; do jobs+=("stand_$st"); done
+if [ $ALL = 1 ]; then
+    presets=("${known[@]}")
+elif [ ${#presets[@]} = 0 ]; then
+    presets=(full)
+fi
+for p in "${presets[@]}"; do
+    case " ${known[*]} " in *" $p "*) ;; *) echo "No preset \"$p\"; have: ${known[*]}" >&2; exit 1 ;; esac
+done
 
 fail=0
-written=()
 for preset in "${presets[@]}"; do
     slug=$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g')
-    for job in "${jobs[@]}"; do
-        name="${slug}_${job}.stl"
-        written+=("$name")
-        case $job in
-            stand_*) defs=(-D 'part="stand"' -D "stand_style=\"${job#stand_}\"") ;;
-            *)       defs=(-D "part=\"$job\"") ;;
-        esac
-        if log=$("$OPENSCAD" -o "$OUT/$name" --export-format "$FORMAT" --backend=manifold \
-                    -p "$HERE/rounded_box.json" -P "$preset" "${defs[@]}" \
+    dir="$OUT/$slug"
+    mkdir -p "$dir"
+    for part in box lid inlay; do
+        if log=$("$OPENSCAD" -o "$dir/$part.stl" --export-format "$FORMAT" --backend=manifold \
+                    -p "$HERE/rounded_box.json" -P "$preset" -D "part=\"$part\"" \
                     "$HERE/rounded_box.scad" 2>&1) \
            && ! grep -qE 'WARNING:|ERROR:' <<<"$log"; then
-            echo "ok    $name"
+            echo "ok    $slug/$part.stl"
         else
-            echo "FAIL  $name  (preset \"$preset\")"
+            echo "FAIL  $slug/$part.stl  (preset \"$preset\")"
             grep -E 'WARNING:|ERROR:' <<<"$log" | sed 's/^/      /' || true
             fail=1
         fi
     done
-done
-
-# STLs here that no preset produces (renamed or deleted presets) - report only
-for f in "$OUT"/*.stl; do
-    b=$(basename "$f")
-    case " ${written[*]} " in *" $b "*) ;; *) echo "stray $b  (no preset makes this; delete if old)";; esac
+    "$HERE/make_preview.py" "$dir" || fail=1
+    for f in "$dir"/*.stl; do
+        case $(basename "$f") in box.stl|lid.stl|inlay.stl) ;;
+            *) echo "stray $slug/$(basename "$f")  (not made by this script; delete if old)" ;; esac
+    done
 done
 
 exit $fail

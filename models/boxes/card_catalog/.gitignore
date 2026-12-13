@@ -2,3 +2,4 @@
 *.3mf
 scratch/
 __pycache__/
+out/
