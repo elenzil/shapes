@@ -1,0 +1,78 @@
+{
+  "height_mm": 85.0,
+  "grid_mm": 0.25,
+  "front": {
+    "top_y": 1408,
+    "sole_y": 3520,
+    "center_x": 1404
+  },
+  "side": {
+    "top_y": 1178,
+    "sole_y": 3472,
+    "back_x": 867
+  },
+  "front_clamps": [
+    [
+      1720,
+      2440,
+      null,
+      1548
+    ],
+    [
+      2380,
+      2462,
+      1178,
+      null
+    ],
+    [
+      2440,
+      2600,
+      null,
+      1690
+    ]
+  ],
+  "side_front_override": [
+    [
+      1720,
+      1085
+    ],
+    [
+      2700,
+      1270
+    ]
+  ],
+  "brim_rows_side": [
+    1170,
+    1440
+  ],
+  "n_body": 3.0,
+  "n_brim": 2.0,
+  "curl": {
+    "x_mm": [
+      5.0,
+      23.0
+    ],
+    "y_mm": [
+      37.0,
+      64.0
+    ],
+    "z_bottom_mm": 5.0,
+    "note": "side view: curl edge-on, back at ~1055 px = 7.0 mm; 2 mm conservative"
+  },
+  "tail": {
+    "x_mm": [
+      -36.0,
+      -8.0
+    ],
+    "y_mm": [
+      31.0,
+      47.5
+    ],
+    "z_bottom_mm": 9.0,
+    "note": "tail centre ~1210 px = 12.7 mm, r 1.75 -> bottom ~11; 2 mm conservative"
+  },
+  "smooth_rows": [
+    7,
+    5
+  ]
+}

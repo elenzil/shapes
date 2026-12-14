@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "rim_z": 10.0,
+    "clear_lat": 0.8,
+    "clear_floor": 0.5,
+    "base": 2.0,
+    "margin": 4.0,
+    "corner_r": 4.0,
+    "chamfer": 1.0,
+    "tail_pad": true,
+    "tail_pad_gap": 0.5,
+    "tail_pad_grow": 1.0,
+    "tail_pad_max": 6.0,
+    "scoops": [
+      {"x": -14.5, "y": 18, "rx": 6, "ry": 9, "z_bottom": 1.5},
+      {"x":  14.5, "y": 18, "rx": 6, "ry": 9, "z_bottom": 1.5}
+    ]
+  },
+  "presets": {
+    "default": {}
+  }
+}
