@@ -14,7 +14,7 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
   them complete when adding or renaming parameters (renames break preset
   keys - migrate them).
 - `export_all.sh [--all] [--out DIR] [--format F] [PRESET ...]` - exports
-  box/lid/inlay (binary STL) to `out/<preset>/{box,lid,inlay}.stl`; default
+  box/lid/inlay/assembled (binary STL) to `out/<preset>/{box,lid,inlay,assembled}.stl`; default
   preset: full only (user: "for now just focus on Full"); --all for every
   preset in the JSON. Fails loudly on WARNING/ERROR; flags strays. Divider
   stands are NOT exported (user, 2026-12-13: think them through first).
@@ -25,8 +25,29 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
   (`card_88mm_135mm_0p8mm_01234_2`). Pure Python (no numpy - user prefers
   not to install it). Never overwrites.
 - `make_preview.py DIR ...` - renders DIR/preview.png: every STL in DIR laid
-  out in a row (top view if all flat, else angled). export_all.sh and
+  out in a row (top view if all flat, else angled). With --assembled H (export_all.sh
+  passes H = inner_h + 2*floor_t from the preset) it adds the box closed:
+  lid.stl flipped back onto box.stl (user request, 2026-12-29). export_all.sh also
+  writes out/<preset>/assembled.stl (part="assembled", the box closed; for
+  viewing, not printing); the preview skips it and draws its own two-colour
+  closed view. export_all.sh and
   make_dividers.py call it, so each out/ folder has a preview (user request).
+- `make_obj.py H DIR` - writes DIR/assembled.obj + assembled.mtl: the closed
+  box (box, lid + inlay flipped back on) as Wavefront OBJ, one `o` /
+  `usemtl` per part, Y-up mm ((x, y, z) -> (x, z, -y)). Flat: shared
+  vertices, a normal per face (f v//vn), `s off`. export_all.sh runs it.
+  OBJ chosen (2026-12-29) as the one format Quick Look, MeshLab and Cheetah3D
+  all read (DAE was the other; user knows OBJ well - worked at Wavefront).
+  History: USDZ first (Apple viewers smooth uniform / faceVarying normals),
+  then GLB (Quick Look can't read it) - both dropped.
+- `make_jas.py H DIR` - writes DIR/assembled.jas for Cheetah3D, flat shaded
+  (Cheetah smooths on import in every other format). .jas = Apple binary
+  plist; `cheetah_template.jas` (tracked) is the user's own Cheetah 8.1.3
+  save of the assembled box with the meshes emptied (camera, materials,
+  tags kept); the script fills Box / Lid / Inlay - layout in its docstring
+  (our polygons came out byte-identical to Cheetah's). normalType 2 +
+  normalAngle 1 = "constraint" mode at the angle Cheetah saved. Lid / inlay
+  flip baked into the vertices; coordinates as in the model (Z up).
 - `scratch/` (gitignored) - throwaway renders and checks; currently absent.
 - All exports go to `out/` (gitignored; user wants the folder root tidy),
   one folder per preset: `out/full/box.stl` ..., card STLs in
@@ -129,6 +150,22 @@ values with -D instead.
   aspect 2, bump_h 1.0, fade 0.8, chamfer 0.5 (bump_arc 7, margin 15 kept).
   "small test holes 0.8/1.2" deleted; "small test holes 1.0" kept. Full
   gets 27 dots per long wall (54 total) - judge release force on short full.
+  Then full went to bump_h 0.8. (An ellipse / all-walls detour on 2026-12-28
+  was reverted at the user's request.)
+  2026-12-29 (user): centre dot 10 mm tall (bump_d 10, 5 wide), fading to
+  1.5 mm wide at the margins (bump_fade 0.3 = bump_min_w / dot_w; dots under
+  bump_min_w are dropped), constant edge-to-edge gap: dot_positions() now
+  walks out from the crest, each dot bump_gap past the last (dot_next()
+  solves for the next centre). bump_h 1.5 keeps the slope of the old 0.8 on
+  5 mm (dots may be <= clearance + lip_t - 0.2 = 1.7 with holes). bump_z 6
+  so the full-size centre-height assert passes; bump_arc 7 kept (fits).
+  25 dots per long wall.
+  Then (user: "still too small"): bump_d 15 (7.5 wide) - about the most the
+  20 mm joint takes: bump_z 5, bump_arc 5 (crest dot spans 2.1 .. 17.9 above
+  the seam), bump_fade 0.2 (ends still 1.5 wide). bump_h stays 1.5 (limit
+  1.7), so slopes are gentler (pi*1.5/15). 21 dots per long wall. Bigger
+  needs a taller overlap_h. "small test holes" got overlap_h 20 (same joint
+  as full) and inner_h 36 to fit.
   Then the user switched full / short full / defaults to bump_h 0.8 (the
   smallest test dot, same diamond / taper / bevel) - presumably gentler with
   54 dots.
@@ -147,6 +184,29 @@ values with -D instead.
   signature. Pane size is the input (default 110 x 60 x 2). The model
   echoes "WINDOW: ... pause ... Z = 3.2 mm"; export_all.sh prints it with
   the lid. When the pane arrives: measure its thickness, set window_pane_t.
+- Foot (2026-12-29, user idea): the bottom foot_h (10; user picked 10 over
+  20) of the box has the lip's outline, so the upturned lid slips onto it
+  (somewhere to put the lid while using the box). No dots. The shoulder above
+  it is a 45 degree slope (a flat step would be an overhang on the upright
+  box print); the lid's rim rests on that slope at foot_h + clearance, which
+  centres it. Bed edge bevelled by r_edge. Built as box_body() intersected
+  with foot_envelope(). Asserts: foot clear of the seam, and no taller than
+  the skirt. foot_h 0 = off (small test presets). "short full" inner_h went
+  24 -> 34 to make room for the foot below its seam.
+  "small test holes 1.0" became "small test holes" (2026-12-29): full's new
+  detents + foot_h 10, inner_h 32 (seam 16, room for the foot), bump_arc 2.5
+  (the 10 mm dot must fit the 15 mm joint); 5 dots per long wall.
+- Sloped top shoulder (2026-12-29, user: "symmetric" with the foot): at the
+  seam the box steps in by a flat ledge shoulder_land (0.8) then a 45 degree
+  slope (shoulder_h = lip_t + clearance - land = 1.1) up to the lip; the
+  lid's rim has a matching inner bevel (shoulder(clearance) cut), so it keeps
+  a 0.6 flat land on the ledge instead of a knife edge. Upturned on the foot,
+  the lid's bevel rests on the foot's slope (rim at foot_h + shoulder_h +
+  clearance). shoulder() builds both; dots must clear shoulder_h +
+  min_bump_seam (assert checks every dot at its real size).
+  Next (user): stacking - waffle on the lid top (ridge grid, ~8 mm pitch,
+  ~1.5 tall, printed on the bed so the lid top bridges small cells) mating
+  with square pegs on the bottom of the foot; test with two short fulls.
 - Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
   bottom-right corner looking into the lid, engrave_inset from the inside
   walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate

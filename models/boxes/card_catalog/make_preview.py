@@ -4,7 +4,11 @@ row (sorted by name) and rendered together by OpenSCAD. Flat parts (all under
 3 mm tall, e.g. divider cards) are shown from straight above; anything taller
 from an angle.
 
-usage: ./make_preview.py DIR [DIR ...]
+With --assembled H (export_all.sh passes it), a folder holding box.stl and
+lid.stl also gets the box closed: the lid (printed upside down) flipped back
+over onto it, H = the closed box's total height.
+
+usage: ./make_preview.py [--assembled H] DIR [DIR ...]
 """
 
 import math
@@ -43,23 +47,44 @@ def stl_bbox(path):
     return lo, hi
 
 
-def preview(folder):
+def scad_path(folder, f):
+    return os.path.abspath(os.path.join(folder, f)).replace("\\", "/")
+
+
+def preview(folder, assembled_h=None):
     stls = sorted(f for f in os.listdir(folder) if f.lower().endswith(".stl"))
+    if assembled_h is not None:
+        # drawn below from box + lid, in their own colours
+        stls = [f for f in stls if f != "assembled.stl"]
     if not stls:
         return
     boxes = [stl_bbox(os.path.join(folder, f)) for f in stls]
     flat = all(hi[2] - lo[2] < 3 for lo, hi in boxes)
     lines, x, depth = [], 0.0, 0.0
+    color = {}
+    # the angled view swings each part's depth sideways, so space them out
+    # by half the deepest part (or GAP) or they overlap in the picture
+    gap = GAP if flat else max(GAP, 0.5 * max(hi[1] - lo[1] for lo, hi in boxes))
     for i, (f, (lo, hi)) in enumerate(zip(stls, boxes)):
         # left edge at x, centred in y, sitting on z = 0
         dx, dy, dz = x - lo[0], -(lo[1] + hi[1]) / 2, -lo[2]
-        path = os.path.abspath(os.path.join(folder, f)).replace("\\", "/")
-        lines.append(f'color("{COLORS[i % len(COLORS)]}") translate([{dx:.3f}, {dy:.3f}, {dz:.3f}]) import("{path}");')
-        x += hi[0] - lo[0] + GAP
+        color[f] = COLORS[i % len(COLORS)]
+        lines.append(f'color("{color[f]}") translate([{dx:.3f}, {dy:.3f}, {dz:.3f}]) import("{scad_path(folder, f)}");')
+        x += hi[0] - lo[0] + gap
         depth = max(depth, hi[1] - lo[1])
+    if assembled_h is not None and "box.stl" in stls and "lid.stl" in stls:
+        # both STLs are in model coordinates (centred on the origin), so the
+        # lid goes back on with the same flip the model uses
+        lo, hi = boxes[stls.index("box.stl")]
+        dx, dy = x - lo[0], -(lo[1] + hi[1]) / 2
+        lines.append(f'translate([{dx:.3f}, {dy:.3f}, 0]) {{\n'
+                     f'  color("{color["box.stl"]}") import("{scad_path(folder, "box.stl")}");\n'
+                     f'  color("{color["lid.stl"]}") translate([0, 0, {assembled_h}]) rotate([180, 0, 0]) '
+                     f'import("{scad_path(folder, "lid.stl")}");\n}}')
+        x += hi[0] - lo[0] + gap
     # image shape follows the layout (top view) or a fixed 16:10 (angled view);
     # the shorter side gets MIN_PX
-    width = x - GAP
+    width = x - gap
     aspect = max(1.0, min(4.0, width / depth)) if flat and depth > 0 else 1.6
     size = f"{round(MIN_PX * aspect)},{MIN_PX}"
     if flat:
@@ -88,7 +113,11 @@ def preview(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    args = sys.argv[1:]
+    h = None
+    if args[:1] == ["--assembled"] and len(args) >= 2:
+        h, args = float(args[1]), args[2:]
+    if not args:
         sys.exit(__doc__)
-    ok = all([preview(d) is not False for d in sys.argv[1:]])
+    ok = all([preview(d, h) is not False for d in args])
     sys.exit(0 if ok else 1)

@@ -24,6 +24,11 @@ r_in      = 1.5;  // 0.1
 // size of the 45-degree bevel on the top/bottom edges (bed side when printing):
 // no near-flat overhang at the bed, and it hides elephant's foot
 r_edge    = 1.5;  // 0.1
+// the box's shoulder under the lid is a 45 degree slope up to the lip (like
+// the foot's), after a flat ledge this wide at the outside where the lid's
+// rim sits; the lid's rim is bevelled to match. The ledge keeps the rim from
+// ending in a knife edge.
+shoulder_land = 0.8;  // 0.1
 
 /* [Lid] */
 // closed height minus box height (box piece = H - lid_h tall)
@@ -35,24 +40,27 @@ overlap_h = 20;   // 0.1
 // dots on the long sides of the box lip + matching dimples in the lid skirt
 bump         = true;
 // how far the middle dots stick out from the lip (overlap with skirt = bump_h - clearance)
-bump_h       = 0.8;  // 0.05
+bump_h       = 1.5;  // 0.05
 // middle dot size: diameter (round) or top-to-bottom diagonal (diamond); a
 // cosine dome either way; >= 3.2 * bump_h keeps slopes <= 45 degrees
-bump_d       = 5;    // 0.1
+bump_d       = 15;    // 0.1
 // dot outline. diamond = a square on its corner: its holes / dimples have 45
 // degree sides that print cleanly in the upright skirt (round holes sag on top)
 bump_shape   = "diamond";  // [round, diamond]
 // diamond only: height / width (2 = twice as tall as wide; steeper sides)
 bump_aspect  = 2;    // 0.1
 // size of the end dots relative to the middle ones (height and diameter), fading
-// along the same cosine as the arch; 1 = all the same. Small dots at the stiff
-// corners keep the lid easy to pull off.
-bump_fade    = 0.8;  // 0.05
+// along the same cosine as the arch; 1 = all the same, 0 = fade to nothing at
+// the margins. Small dots at the stiff corners keep the lid easy to pull off.
+bump_fade    = 0.2;  // 0.05
+// dots narrower than this are left out (too small to print or to click)
+bump_min_w   = 1.5;  // 0.1
 // dot center height above the outside seam (for the end dots of a wall)
 bump_z       = 5;    // 0.1
 // dots rise along a cosine arch: the middle of each wall is this much higher than the ends
-bump_arc     = 7;    // 0.5
-// gap between neighbouring dots (edge to edge); bigger boxes get more dots
+bump_arc     = 5;    // 0.5
+// gap between neighbouring dots, edge to edge - constant, so dots that shrink
+// toward the ends also sit closer together; bigger boxes get more dots
 bump_gap     = 4;    // 0.5
 // keep dots at least this far from each end of a wall (corners don't flex)
 bump_margin  = 15;   // 0.5
@@ -61,6 +69,12 @@ bump_margin  = 15;   // 0.5
 bump_holes   = true;
 // 45 degree bevel on the outside edge of each hole, so nothing sharp catches a finger
 bump_chamfer = 0.5;  // 0.1
+
+/* [Foot - the upturned lid fits over it, so it has somewhere to go] */
+// height of a foot at the bottom of the box with the lip's outline (no dots):
+// the lid, turned over, slips onto it. 0 = no foot. Its shoulder is a 45
+// degree slope (prints without support; centers the lid).
+foot_h = 10;  // 0.5
 
 /* [Lid window - a clear pane sealed into the lid top during a print pause] */
 // lid top gets a window: a pocket holds a clear pane, printed in (pause, drop it in, resume);
@@ -184,6 +198,7 @@ H  = inner_h + 2*floor_t;       // total closed height
 long_x = inner_l >= inner_w;    // long walls run along X (dots, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its lip)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
+shoulder_h = lip_t + clearance - shoulder_land;   // height of the 45 degree shoulder slope
 dot_w  = bump_shape == "diamond" ? bump_d / bump_aspect : bump_d;   // middle dot width
 
 // Lid window, in lid print coordinates (lid upside down, z up from its outer
@@ -222,8 +237,17 @@ assert(!window || engrave_text == "" ||
 assert(!bump || bump_d >= PI*bump_h, "bump_d must be at least pi*bump_h (keeps dot slopes <= 45 degrees)");
 assert(!bump || bump_gap > 2*clearance, "bump_gap too small; dimples would merge");
 assert(bump_arc >= 0, "bump_arc must be >= 0");
-assert(bump_fade > 0 && bump_fade <= 1, "bump_fade must be in (0, 1]");
-assert(!bump || bump_z - dot_reach(clearance) > min_bump_seam, "Dots too close to the seam; raise bump_z");
+assert(bump_fade >= 0 && bump_fade <= 1, "bump_fade must be in [0, 1]");
+assert(!bump || bump_min_w > 0, "bump_min_w must be > 0");
+assert(foot_h == 0 || foot_h > r_edge, "foot_h must be 0 or taller than r_edge");
+assert(foot_h == 0 || foot_h + lip_t + clearance + 1 <= seam_h,
+       "Foot runs into the lid seam; lower foot_h (or 0) or make the box taller");
+assert(foot_h + clearance < overlap_h, "Foot taller than the lid's skirt can take; lower foot_h");
+assert(shoulder_land > clearance && shoulder_land < lip_t + clearance - 0.5,
+       "shoulder_land must be between clearance and lip_t + clearance - 0.5");
+assert(!bump || min([for (p = dot_positions(long_x ? inner_l : inner_w))
+                     bump_z + p[1] - p[2]*dot_reach(clearance)]) > shoulder_h + min_bump_seam,
+       "Dots too close to the seam / shoulder slope; raise bump_z");
 assert(!bump || bump_z + bump_arc + dot_reach(clearance) + min_bump_seam < overlap_h,
        "Dots above the lip; lower bump_z / bump_arc or raise overlap_h");
 assert(!bump || bump_holes || lip_t - bump_h >= min_skirt_groove,
@@ -323,19 +347,28 @@ module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, r_in + d); }
 
 // ================================================================== snap dots
 
-// Dots along a wall of length len, as [position, lift, scale] triples: an odd
-// number (so one sits on the crest) spaced dot_w + bump_gap apart inside the
-// end margins (at least one), centered on the wall. With t = 0 at the end dots
-// and 1 in the middle (raised cosine): lift = bump_arc * t raises them along
-// an arch, scale = bump_fade .. 1 grows them toward the crest.
+// Dots along a wall of length len, as [position, lift, scale] triples. With
+// t = raised cosine from 1 at the middle to 0 at the end margins: lift =
+// bump_arc * t raises them along an arch, scale = bump_fade .. 1 grows them
+// toward the crest. One dot sits on the crest; the rest go outward from it,
+// each bump_gap (edge to edge) past the last, until they would be narrower
+// than bump_min_w or past the margin.
+function dot_t(x, half) = half <= 0 ? 1 : raised_cos(max(0, 1 - abs(x)/half));
+function dot_scale(x, half) = bump_fade + (1 - bump_fade) * dot_t(x, half);
+function dot_width(x, half) = dot_scale(x, half) * dot_w;
+// center of the next dot out from one at x: y = x + w(x)/2 + gap + w(y)/2,
+// solved by iteration (w changes slowly, so it converges fast)
+function dot_next(x, half, y, i = 0) =
+    let(y2 = x + dot_width(x, half)/2 + bump_gap + dot_width(y, half)/2)
+    i >= 12 ? y2 : dot_next(x, half, y2, i + 1);
+function dot_side(x, half) =
+    let(y = dot_next(x, half, x + dot_w + bump_gap))
+    (y > half || dot_width(y, half) < bump_min_w) ? [] : concat([y], dot_side(y, half));
 function dot_positions(len) =
-    let(pitch = dot_w + bump_gap,
-        nf = max(1, floor((len - 2*bump_margin) / pitch) + 1),
-        n = nf % 2 == 1 ? nf : nf - 1,
-        half = (n - 1)/2 * pitch)
-    [for (k = [0:n-1]) let(x = (k - (n-1)/2) * pitch,
-                           t = n == 1 ? 1 : raised_cos(1 - abs(x)/half))
-        [x, bump_arc * t, bump_fade + (1 - bump_fade) * t]];
+    let(half = len/2 - bump_margin,
+        side = dot_side(0, half),
+        xs = concat([for (i = [len(side)-1:-1:0]) -side[i]], [0], side))
+    [for (x = xs) [x, bump_arc * dot_t(x, half), dot_scale(x, half)]];
 
 // Snap dots on the outer face of the box lip (g = 0), or the matching dimples
 // for the lid skirt (g = clearance), on both long walls.
@@ -462,17 +495,49 @@ module inlay() {
 // (lip_t thick) whose inner face is flush with the cavity. The lid's skirt
 // slides down over it, so contents only ever touch the box.
 module box() {
+    if (foot_h > 0) intersection() { box_body(); foot_envelope(); }
+    else box_body();
+}
+
+module box_body() {
     union() {
         difference() {
             intersection() { shell(); below(body_h); }
-            translate([0, 0, seam_h])
-                linear_extrude(overlap_h + overcut)
-                    difference() {
-                        square([2*L, 2*W], center = true);
-                        cavity_outline(lip_t);
-                    }
+            difference() {
+                translate([0, 0, seam_h]) linear_extrude(overlap_h + overcut)
+                    square([2*L, 2*W], center = true);
+                shoulder(0);
+            }
         }
         if (bump) bumps(0);
+    }
+}
+
+// Everything the box may occupy when it has a foot: up to foot_h, the lip's
+// outline (bed edge bevelled by r_edge); then a 45 degree shoulder out to the
+// full outline; then everything.
+module foot_envelope() {
+    d = lip_t + clearance;                       // how far the foot is set in
+    hull() {
+        linear_extrude(e) cavity_outline(lip_t - r_edge);
+        translate([0, 0, r_edge]) linear_extrude(foot_h - r_edge) cavity_outline(lip_t);
+    }
+    hull() {
+        translate([0, 0, foot_h - e]) linear_extrude(e) cavity_outline(lip_t);
+        translate([0, 0, foot_h + d]) linear_extrude(e) cavity_outline(lip_t + d);
+    }
+    translate([0, 0, foot_h + d]) linear_extrude(H) square([2*L, 2*W], center = true);
+}
+
+// The box above the seam, grown outward by g: its lip, plus the shoulder - a
+// flat ledge shoulder_land wide at the outside, then a 45 degree slope up to
+// the lip. g = 0 keeps it on the box; g = clearance (with down = overcut, to
+// reach below the seam) is what the lid's rim is cut to.
+module shoulder(g, down = e) {
+    translate([0, 0, seam_h - e]) linear_extrude(overlap_h + overcut) cavity_outline(lip_t + g);
+    hull() {
+        translate([0, 0, seam_h - down]) linear_extrude(down) cavity_outline(wall - shoulder_land + g);
+        translate([0, 0, seam_h + shoulder_h]) linear_extrude(e) cavity_outline(lip_t + g);
     }
 }
 
@@ -487,6 +552,7 @@ module lid() {
         translate([0, 0, seam_h - overcut])
             linear_extrude(overcut + overlap_h + clearance)
                 cavity_outline(lip_t + clearance);
+        shoulder(clearance, overcut);   // rim bevel, clear of the box's slope
         if (bump) bumps(clearance);   // matching dimples, grown by clearance
     }
 }
