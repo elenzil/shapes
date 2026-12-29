@@ -8,9 +8,9 @@
 // into holes through it).
 
 /* [Inside size (mm) - usable space with lid on] */
-inner_l = 140;    // 0.1
+inner_l = 200;    // 0.1
 inner_w = 91;     // 0.1
-inner_h = 140;    // 0.1
+inner_h = 150;    // 0.1
 
 /* [Walls - side wall = lip + clearance + skirt = 2*lip_t + clearance] */
 // thickness of the box's lip and the lid's skirt (equal, so the joint looks even)
@@ -35,13 +35,19 @@ overlap_h = 20;   // 0.1
 // dots on the long sides of the box lip + matching dimples in the lid skirt
 bump         = true;
 // how far the middle dots stick out from the lip (overlap with skirt = bump_h - clearance)
-bump_h       = 0.7;  // 0.05
-// middle dot diameter (cosine dome; >= 3.2 * bump_h keeps slopes <= 45 degrees)
-bump_d       = 4;    // 0.1
+bump_h       = 0.8;  // 0.05
+// middle dot size: diameter (round) or top-to-bottom diagonal (diamond); a
+// cosine dome either way; >= 3.2 * bump_h keeps slopes <= 45 degrees
+bump_d       = 5;    // 0.1
+// dot outline. diamond = a square on its corner: its holes / dimples have 45
+// degree sides that print cleanly in the upright skirt (round holes sag on top)
+bump_shape   = "diamond";  // [round, diamond]
+// diamond only: height / width (2 = twice as tall as wide; steeper sides)
+bump_aspect  = 2;    // 0.1
 // size of the end dots relative to the middle ones (height and diameter), fading
 // along the same cosine as the arch; 1 = all the same. Small dots at the stiff
 // corners keep the lid easy to pull off.
-bump_fade    = 0.6;  // 0.05
+bump_fade    = 0.8;  // 0.05
 // dot center height above the outside seam (for the end dots of a wall)
 bump_z       = 5;    // 0.1
 // dots rise along a cosine arch: the middle of each wall is this much higher than the ends
@@ -50,9 +56,11 @@ bump_arc     = 7;    // 0.5
 bump_gap     = 4;    // 0.5
 // keep dots at least this far from each end of a wall (corners don't flex)
 bump_margin  = 15;   // 0.5
-// lid gets round holes through the skirt instead of dimples: no thin skin to
+// lid gets tapered holes (dot-shaped) through the skirt instead of dimples: no thin skin to
 // show through, a crisper click, and room for taller dots
-bump_holes   = false;
+bump_holes   = true;
+// 45 degree bevel on the outside edge of each hole, so nothing sharp catches a finger
+bump_chamfer = 0.5;  // 0.1
 
 /* [Lid window - a clear pane sealed into the lid top during a print pause] */
 // lid top gets a window: a pocket holds a clear pane, printed in (pause, drop it in, resume);
@@ -176,6 +184,7 @@ H  = inner_h + 2*floor_t;       // total closed height
 long_x = inner_l >= inner_w;    // long walls run along X (dots, bed layout)
 body_h = H - lid_h;             // height of the box piece (top of its lip)
 seam_h = body_h - overlap_h;    // outside seam, where the lid skirt meets the box
+dot_w  = bump_shape == "diamond" ? bump_d / bump_aspect : bump_d;   // middle dot width
 
 // Lid window, in lid print coordinates (lid upside down, z up from its outer
 // face). Plan sizes are [along X, along Y].
@@ -190,6 +199,10 @@ win_boss  = lid_top_t - floor_t;                                  // how much lo
 
 assert(search([part], ["both", "box", "lid", "assembled", "inlay", "divider", "stand"])[0] != [],
        str("Unknown part \"", part, "\"; use both, box, lid, assembled, inlay, divider or stand"));
+assert(search([bump_shape], ["round", "diamond"])[0] != [],
+       str("Unknown bump_shape \"", bump_shape, "\"; use round or diamond"));
+assert(bump_chamfer >= 0 && bump_chamfer < lip_t - 0.4, "bump_chamfer must be >= 0 and well under lip_t");
+assert(bump_aspect >= 1, "bump_aspect must be >= 1 (tall diamonds)");
 assert(search([stand_style], ["rail", "window", "clips"])[0] != [],
        str("Unknown stand_style \"", stand_style, "\"; use rail, window or clips"));
 assert(card_lift >= 0 && card_lift < divider_gap_h - 0.5,
@@ -210,8 +223,8 @@ assert(!bump || bump_d >= PI*bump_h, "bump_d must be at least pi*bump_h (keeps d
 assert(!bump || bump_gap > 2*clearance, "bump_gap too small; dimples would merge");
 assert(bump_arc >= 0, "bump_arc must be >= 0");
 assert(bump_fade > 0 && bump_fade <= 1, "bump_fade must be in (0, 1]");
-assert(!bump || bump_z - bump_d/2 - clearance > min_bump_seam, "Dots too close to the seam; raise bump_z");
-assert(!bump || bump_z + bump_arc + bump_d/2 + clearance < overlap_h,
+assert(!bump || bump_z - dot_reach(clearance) > min_bump_seam, "Dots too close to the seam; raise bump_z");
+assert(!bump || bump_z + bump_arc + dot_reach(clearance) + min_bump_seam < overlap_h,
        "Dots above the lip; lower bump_z / bump_arc or raise overlap_h");
 assert(!bump || bump_holes || lip_t - bump_h >= min_skirt_groove,
        "Dimples would leave the lid skirt too thin; lower bump_h, raise lip_t or use bump_holes");
@@ -311,12 +324,12 @@ module cavity_outline(d) { rrect(inner_l + 2*d, inner_w + 2*d, r_in + d); }
 // ================================================================== snap dots
 
 // Dots along a wall of length len, as [position, lift, scale] triples: an odd
-// number (so one sits on the crest) spaced bump_d + bump_gap apart inside the
+// number (so one sits on the crest) spaced dot_w + bump_gap apart inside the
 // end margins (at least one), centered on the wall. With t = 0 at the end dots
 // and 1 in the middle (raised cosine): lift = bump_arc * t raises them along
 // an arch, scale = bump_fade .. 1 grows them toward the crest.
 function dot_positions(len) =
-    let(pitch = bump_d + bump_gap,
+    let(pitch = dot_w + bump_gap,
         nf = max(1, floor((len - 2*bump_margin) / pitch) + 1),
         n = nf % 2 == 1 ? nf : nf - 1,
         half = (n - 1)/2 * pitch)
@@ -336,11 +349,55 @@ module bumps(g) {
 }
 
 // Hole through the lid skirt for one dot (scale s), axis along +Y from the
-// lip face: the dot's base diameter plus clearance all round, so the whole
-// dome drops in.
+// lip face. Tapered: its inner part is the dimple (the dot's own dome, lifted
+// and grown by clearance), so the skirt bears on the dot's slope over a
+// surface rather than on a sharp edge; the middle opens straight through to
+// the outside at half the dimple's size (where the dome is at half height),
+// matching the part of the dot that shows. Its outside edge is bevelled 45
+// degrees by bump_chamfer.
 module dot_hole(s) {
-    translate([0, -overcut, 0]) rotate([-90, 0, 0])
-        cylinder(d = s*bump_d + 2*clearance, h = lip_t + clearance + 2*overcut);
+    depth = lip_t + clearance + 2*overcut;
+    yo = lip_t + clearance;                 // skirt outer face
+    c  = bump_chamfer;
+    dot(clearance, s);
+    if (c > 0) hull() {
+        hole_plate(s, 0, yo - c);
+        hole_plate(s, c + overcut, yo + overcut);
+    }
+    translate([0, -overcut, 0])
+        if (bump_shape == "diamond") {
+            diamond_frame(s, clearance)
+                rotate([0, 45, 0]) translate([-0.25, 0, -0.25]/sqrt(2)) cube([0.5/sqrt(2), depth, 0.5/sqrt(2)]);
+        } else
+            rotate([-90, 0, 0]) cylinder(d = (s*bump_d + 2*clearance)/2, h = depth);
+}
+
+// A thin plate (e thick, at y) the shape of a dot's straight-through hole
+// opening, grown by g perpendicular to its edges; hulled for the bevel.
+module hole_plate(s, g, y) {
+    translate([0, y, 0]) rotate([-90, 0, 0]) linear_extrude(e)
+        if (bump_shape == "diamond") {
+            k  = dot_grow(s, clearance);
+            hw = s*dot_w/4 * k;              // opening = half the grown dot
+            hv = s*bump_d/4 * k;
+            k2 = 1 + g*sqrt(1/(hw*hw) + 1/(hv*hv));
+            polygon([[hw*k2, 0], [0, hv*k2], [-hw*k2, 0], [0, -hv*k2]]);
+        } else
+            circle(d = (s*bump_d + 2*clearance)/2 + 2*g);
+}
+
+// Diamond dots: a unit-diagonal square turned 45 degrees (in X-Z), stretched
+// to half-diagonals [width, height] = s*[dot_w, bump_d]/2, then grown by g
+// perpendicular to its sides (which scales both diagonals by the same k).
+function dot_grow(s, g) = 1 + g*sqrt(1/pow(s*dot_w/2, 2) + 1/pow(s*bump_d/2, 2));
+// half the height of a dot (scale 1) grown by g: how far above / below its
+// center it, or its hole / dimple, reaches
+function dot_reach(g) = bump_shape == "diamond" ? bump_d/2 * dot_grow(1, g) : bump_d/2 + g;
+module diamond_frame(s, g) {
+    hw = s*dot_w/2;
+    hv = s*bump_d/2;
+    k  = dot_grow(s, g);
+    scale([2*hw*k, 1, 2*hv*k]) children();
 }
 
 // One dot, sticking out in +Y from the plane y = 0, centered at x = z = 0:
@@ -350,13 +407,22 @@ module dot_hole(s) {
 // support). s scales height and diameter together, so the slopes stay put.
 // For the dimple (g > 0) the same dome is lifted by g and grown by g, so it
 // keeps ~g clearance and blends into the skirt face.
+// Diamond: the same profile with square contours (distance = the larger of
+// the two coordinates), built on a grid aligned with its sides, turned 45
+// degrees and stretched bump_aspect tall (diamond_frame). The steepest
+// downward slope stays pi*h/bump_d, as for the round dot.
 module dot(g, s = 1) {
-    R  = s*bump_d/2 + g;
+    diamond = bump_shape == "diamond";
+    R  = diamond ? 1/(2*sqrt(2)) : s*bump_d/2 + g;   // diamond: unit diagonal
     n  = dot_steps;
     xs = [for (i = [0:n]) -R + 2*R*i/n];
-    dome = function(x, v) 1 - raised_cos(min(1, sqrt(x*x + v*v) / R));
+    dist = function(x, v) diamond ? max(abs(x), abs(v)) : sqrt(x*x + v*v);
+    dome = function(x, v) 1 - raised_cos(min(1, dist(x, v) / R));
     hs = [for (x = xs) [for (v = xs) g + s*bump_h * dome(x, v)]];
-    heightfield_solid(xs, xs, hs, -bump_back);
+    if (diamond)
+        diamond_frame(s, g) rotate([0, 45, 0]) heightfield_solid(xs, xs, hs, -bump_back);
+    else
+        heightfield_solid(xs, xs, hs, -bump_back);
 }
 
 

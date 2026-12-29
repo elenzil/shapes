@@ -7,7 +7,7 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 ## Files
 - `rounded_box.scad` - the model. Its defaults equal the "full" preset (renamed from "resistor cards" 2026-12-13).
 - `rounded_box.json` - Customizer presets: "full" (the real box,
-  140 x 91 x 140 inside), "short full" (same footprint and full 20 mm joint,
+  200 x 91 x 150 inside since 2026-12-28 - more resistors; was 140 x 91 x 140), "short full" (same footprint and full 20 mm joint,
   inside height cut to 24 - cheap full-size fit test) and "small test"
   (45 x 20 x 23 inside, for quick fit tests). This JSON is the single list of
   presets - export_all.sh reads it. Every preset lists every parameter; keep
@@ -101,9 +101,37 @@ values with -D instead.
   worse, so: bump_holes = true cuts round holes through the skirt instead
   of dimples (dot_hole(): dot base diameter + 2*clearance), so the whole dot
   drops in - nothing to show through, crisper click, dots may be up to
-  clearance + lip_t - 0.2 tall. Testing via presets "small test holes 0.8/1.0/1.2"
+  clearance + lip_t - 0.2 tall. Tested via presets "small test holes 0.8/1.0/1.2"
   (test print + holes, crest bump_h 0.8/1.0/1.2); main presets keep dimples
   (bump_holes false) until a winner is picked. Delete the losing presets.
+  2026-12-28: full-size round-dimple detents "don't engage at all", and the
+  round test holes didn't print cleanly (top of a round hole in a vertical
+  wall sags). bump_shape = "diamond": dots are cosine domes with square
+  contours turned 45 degrees (bump_d = the vertical diagonal), holes /
+  dimples match, so every edge is 45 degrees - self-supporting. The hole
+  test presets now use diamond, bump_d 5, bump_fade 0.8; main presets keep
+  round dimples until a winner. bump_aspect (2, user's pick) makes diamonds
+  tall: width dot_w = bump_d / bump_aspect (2.5), steeper hole sides; dot
+  pitch uses dot_w (5 dots per wall on the 45 mm test box). diamond_frame()
+  stretches a unit diamond and grows it perpendicular to its sides by g.
+  Bug found from the user's first diamond slicer screenshot: the hole cube
+  had side 1 (diagonal sqrt 2), so holes were 41% too big and the crest hole
+  ran past the top of the lip. Fixed; asserts now use dot_reach() (the grown
+  extent) and keep min_bump_seam below the lip top too; test presets
+  bump_arc 6 to fit.
+  Holes are tapered (user asked "shouldn't they taper?"): dot_hole() = the
+  dimple (dot(clearance)) plus a straight opening to the outside at half the
+  dimple's size, so the skirt bears on the dot's slope, not a sharp edge.
+  The outside edge gets a 45 degree bevel, bump_chamfer (0.5), so fingers
+  don't catch (user request); hull of two hole_plate()s.
+  2026-12-28 WINNER: the 1.0 test ("use the detents from the middle test").
+  full / short full / .scad defaults now: bump_holes, diamond, bump_d 5,
+  aspect 2, bump_h 1.0, fade 0.8, chamfer 0.5 (bump_arc 7, margin 15 kept).
+  "small test holes 0.8/1.2" deleted; "small test holes 1.0" kept. Full
+  gets 27 dots per long wall (54 total) - judge release force on short full.
+  Then the user switched full / short full / defaults to bump_h 0.8 (the
+  smallest test dot, same diamond / taper / bevel) - presumably gentler with
+  54 dots.
 - Lid window (2026-12-13; designed, not yet printed - user has no pane yet):
   window = false by default (all presets); turn on to use. A clear pane
   sealed into the lid top with a print pause (user chose this over a
