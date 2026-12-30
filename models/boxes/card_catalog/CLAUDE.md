@@ -9,7 +9,8 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 - `rounded_box.json` - Customizer presets: "full" (the real box,
   200 x 91 x 150 inside since 2026-12-28 - more resistors; was 140 x 91 x 140), "short full" (same footprint and full 20 mm joint,
   inside height cut to 24 - cheap full-size fit test) and "small test"
-  (45 x 20 x 23 inside, for quick fit tests). This JSON is the single list of
+  (45 x 20 x 23 inside, for quick fit tests), "small test holes" and
+  "stack test" (50 x 50 x 50 inside, stacking on). This JSON is the single list of
   presets - export_all.sh reads it. Every preset lists every parameter; keep
   them complete when adding or renaming parameters (renames break preset
   keys - migrate them).
@@ -204,9 +205,31 @@ values with -D instead.
   the lid's bevel rests on the foot's slope (rim at foot_h + shoulder_h +
   clearance). shoulder() builds both; dots must clear shoulder_h +
   min_bump_seam (assert checks every dot at its real size).
-  Next (user): stacking - waffle on the lid top (ridge grid, ~8 mm pitch,
-  ~1.5 tall, printed on the bed so the lid top bridges small cells) mating
-  with square pegs on the bottom of the foot; test with two short fulls.
+- Stacking (2026-12-29, stack = false by default; test preset "stack
+  test" = small test holes + stack, 50 x 50 x 50 inside - user wanted a
+  bigger footprint to test stacking; then "can the lid portion be
+  significantly shorter?" -> overlap_h 12, lid_h 4 (lid 16 tall, was 25),
+  so its detents shrank to bump_d 8, bump_z 3.5, bump_arc 3 - not the
+  full box's detents). Both mating faces print on the bed
+  (lid top down, box bottom down), so one of them must bridge; put that on
+  the hidden box bottom. Lid top: V grooves only (45 degree sides narrowing
+  upward in print - no support, tiny bridged floor) - a ring near the edge
+  plus stripes along the long side. Box bottom: matching ridges, stack_h
+  (1) tall, flat tips stack_tip (1.2) on the bed; the floor bridges the
+  cells between (~6.4 mm), cut up into the floor (floor_t 2 -> 1 under
+  cells; inside unchanged, H unchanged). Ring tip's outer edge = the box's
+  bed outline, so the ring's outer side IS the foot's bottom bevel (needs
+  foot_h > 0, stack_h <= r_edge). Stripes: evenly spaced, ~stack_pitch
+  (10); the ring gives the centring in both axes, stripes just hold up the
+  floor. Grooves = ridges grown clearance*sqrt(2) sideways (clearance square
+  to the slopes), stack_gap (0.3) shallower, so the box stands on its ridge
+  tips (smooth, bed-printed) and its bridged cells never touch the lid.
+  Checked: stacked, tips meet groove floors with zero overlap volume.
+  Why not a waffle / pegs: any raised feature on a bed face leaves the rest
+  of that face in mid-air; only full 45 degree zigzag (knurl) texture on
+  BOTH faces avoids bridging entirely - kept as the fallback idea if the
+  user wants no bridging, at the cost of a fully textured lid top.
+  User worried the lid top will look bad - judge from the test print.
 - Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
   bottom-right corner looking into the lid, engrave_inset from the inside
   walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate

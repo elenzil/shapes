@@ -61,6 +61,7 @@ for preset in "${presets[@]}"; do
     slug=$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+|_+$//g')
     dir="$OUT/$slug"
     mkdir -p "$dir"
+    bad=0
     for part in box lid inlay assembled; do
         if log=$("$OPENSCAD" -o "$dir/$part.stl" --export-format "$FORMAT" --backend=manifold \
                     -p "$HERE/rounded_box.json" -P "$preset" -D "part=\"$part\"" \
@@ -74,18 +75,24 @@ for preset in "${presets[@]}"; do
         else
             echo "FAIL  $slug/$part.stl  (preset \"$preset\")"
             grep -E 'WARNING:|ERROR:' <<<"$log" | sed 's/^/      /' || true
-            fail=1
+            fail=1; bad=1
+            rm -f "$dir/$part.stl"     # never leave a stale one behind
         fi
     done
     # closed height H = inner_h + 2*floor_t, for the assembled view
     h=$(python3 -c 'import json, sys
 v = json.load(open(sys.argv[1]))["parameterSets"][sys.argv[2]]
 print(float(v["inner_h"]) + 2*float(v["floor_t"]))' "$HERE/rounded_box.json" "$preset")
-    "$HERE/make_preview.py" --assembled "$h" "$dir" || fail=1
-    # assembled.obj + .mtl: the box closed, flat-shaded, for previews
-    "$HERE/make_obj.py" "$h" "$dir" || fail=1
-    # assembled.jas: the same for Cheetah3D, flat shaded
-    "$HERE/make_jas.py" "$h" "$dir" || fail=1
+    if [ $bad = 0 ]; then     # previews only from a complete, fresh set
+        "$HERE/make_preview.py" --assembled "$h" "$dir" || fail=1
+        # assembled.obj + .mtl: the box closed, flat-shaded, for previews
+        "$HERE/make_obj.py" "$h" "$dir" || fail=1
+        # assembled.jas: the same for Cheetah3D, flat shaded
+        "$HERE/make_jas.py" "$h" "$dir" || fail=1
+    else
+        rm -f "$dir"/preview.png "$dir"/assembled.obj "$dir"/assembled.mtl "$dir"/assembled.jas
+        echo "skip  $slug previews (a part failed)"
+    fi
     for f in "$dir"/*.stl; do
         case $(basename "$f") in box.stl|lid.stl|inlay.stl|assembled.stl) ;;
             *) echo "stray $slug/$(basename "$f")  (not made by this script; delete if old)" ;; esac
