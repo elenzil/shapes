@@ -17,7 +17,6 @@
 #
 # Run it after ANY change to rounded_box.scad or rounded_box.json, so no
 # exported file is ever stale. Exits non-zero if any export fails or warns.
-# (Divider stands are not exported for now - still being designed.)
 set -euo pipefail
 shopt -s nullglob
 

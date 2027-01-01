@@ -17,8 +17,7 @@ claude.ai chat. Fully parametric, editable via the OpenSCAD Customizer.
 - `export_all.sh [--all] [--out DIR] [--format F] [PRESET ...]` - exports
   box/lid/inlay/assembled (binary STL) to `out/<preset>/{box,lid,inlay,assembled}.stl`; default
   preset: full only (user: "for now just focus on Full"); --all for every
-  preset in the JSON. Fails loudly on WARNING/ERROR; flags strays. Divider
-  stands are NOT exported (user, 2026-12-13: think them through first).
+  preset in the JSON. Fails loudly on WARNING/ERROR; flags strays.
 - `make_dividers.py [--preset P] [--count N] [--seed S] [--no-stl] [--shape S] [--out DIR]` - divider
   cards with randomly packed round holes, written to `cards/` as standalone
   .scad (tracked in git: the record of each card) + .stl (ignored). Names:
@@ -167,9 +166,16 @@ values with -D instead.
   1.7), so slopes are gentler (pi*1.5/15). 21 dots per long wall. Bigger
   needs a taller overlap_h. "small test holes" got overlap_h 20 (same joint
   as full) and inner_h 36 to fit.
-  Then the user switched full / short full / defaults to bump_h 0.8 (the
-  smallest test dot, same diamond / taper / bevel) - presumably gentler with
-  54 dots.
+  (An interim note said full went to bump_h 0.8; the JSON has 1.5, and the
+  user confirmed 1.5 on 2026-12-31.)
+  2026-12-31 (user): the cube test's dots (bump_d 8, 4 wide) feel right, but
+  big boxes want them further apart - ~5 on a 50 mm wall, ~11 on 200 (user
+  likes prime counts). bump_count (odd; 0 = old bump_gap behaviour) bisects
+  for the widest edge-to-edge gap that still fits that many (dot_gap()), so
+  they spread to where they fade below bump_min_w. full / short full: bump_d
+  8, count 11 (gap ~8.8; dots end at +-59 of the +-85 span - fade 0.2 shrinks
+  them to 1.5 wide there; raise bump_fade to reach further out). small test
+  holes / cube test: count 5 (cube test unchanged). small test: 0.
 - Lid window (2026-12-13; designed, not yet printed - user has no pane yet):
   window = false by default (all presets); turn on to use. A clear pane
   sealed into the lid top with a print pause (user chose this over a
@@ -185,8 +191,8 @@ values with -D instead.
   signature. Pane size is the input (default 110 x 60 x 2). The model
   echoes "WINDOW: ... pause ... Z = 3.2 mm"; export_all.sh prints it with
   the lid. When the pane arrives: measure its thickness, set window_pane_t.
-- Foot (2026-12-29, user idea): the bottom foot_h (10; user picked 10 over
-  20) of the box has the lip's outline, so the upturned lid slips onto it
+- Foot (2026-12-29, user idea): the bottom foot_h (5 since 2026-12-31 - user
+  asked; was 10, picked over 20) of the box has the lip's outline, so the upturned lid slips onto it
   (somewhere to put the lid while using the box). No dots. The shoulder above
   it is a 45 degree slope (a flat step would be an overhang on the upright
   box print); the lid's rim rests on that slope at foot_h + clearance, which
@@ -290,30 +296,9 @@ values with -D instead.
   Random(f"{seed}-{n}"). Card files are standalone on purpose (user said
   "whatever you think"): a card never changes when the box model does.
   part="divider" in rounded_box.scad is only a blank card for previewing.
-- Divider stands (2026-12-12, built while the user was out; not yet printed
-  or chosen): part="stand", stand_style = rail | window | clips. Hold a card
-  upright, square to the long walls, anywhere along the box. No floor/wall
-  features to grab, so each wall end is a bowed leaf spring (spring_t,
-  relief spring_gap) standing stand_preload proud of the wall: it snaps in
-  between the walls. Bottom outer edges bevelled clear of the floor fillet
-  (r_in + 0.4), top outer edges bevelled as a push-in lead-in. Slot =
-  divider_t + slot_clear with a top lead-in; slot bottom at card_lift (2) -
-  asserted < divider_gap_h - 0.5 or the card's top hits the lid. Print as
-  modelled (slot up). Styles / trade-offs:
-  rail   - low (card_lift + rail_slot = 7), plain, rounded top: most rigid
-           and square, cheapest full-width option, least visible.
-  window - taller slot walls (13) hold the card steadier, pierced by a row of
-           wheel_2d() windows (same prime-spoke + fillet rule as the cards;
-           at 8 mm they get 2 spokes, like the cards' small holes). More
-           plastic, more visible.
-  clips  - a mirrored pair of quarter-wheels (clip_r 16, capped to fit narrow
-           boxes), hub at the floor just inside the spring: least plastic and
-           floor space, cute, but squareness comes from the card bridging
-           them, and it's two parts per card.
-  Considered and dropped: a free-standing foot (no wall contact can't keep
-  the card square); interference-fit bars without springs (too fussy about
-  print tolerance over 91 mm).
-- `part` = both | box | lid | assembled | inlay | divider | stand (asserted). Lid prints upside
+- Divider stands: ABANDONED 2026-12-31 (user). Code (rail / window / clips,
+  part="stand") removed; it's in git history before that date.
+- `part` = both | box | lid | assembled | inlay | divider (asserted). Lid prints upside
   down; in "both" it sits beside the box's long side.
 - Quality: `smooth` ($fn) and `dot_steps`.
 - Deleted 2026-12-11 (in git history if wanted): floor ridges (incl. climbing
@@ -326,7 +311,6 @@ values with -D instead.
   go on the line above each parameter.
 
 ## Possible next steps
-- Divider stands: user to pick among rail / window / clips (see above) and
-  test-print; then tune stand_preload / slot_clear from the print.
-- SVG line-art inlay (import() + same engrave/inlay path) - on hold.
-- Previously offered: finger notches, dividers, label recess.
+- Lid window: waiting on the pane (measure it; set window_pane_t and size).
+- Judge the new detents (bump_count) and 5 mm foot on a short full print.
+- Dropped 2026-12-31: divider stands, SVG line-art inlay, stacking.
