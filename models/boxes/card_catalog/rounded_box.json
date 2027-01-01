@@ -72,11 +72,7 @@
             "window_round": "3",
             "window_skin": "1",
             "window_slot": "11",
-            "stack": "false",
-            "stack_h": "1",
-            "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "engrave_bevel": "0"
         },
         "short full": {
             "bump": "true",
@@ -149,11 +145,7 @@
             "window_round": "3",
             "window_skin": "1",
             "window_slot": "11",
-            "stack": "false",
-            "stack_h": "1",
-            "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "engrave_bevel": "0"
         },
         "small test": {
             "bump": "true",
@@ -226,11 +218,7 @@
             "window_round": "3",
             "window_skin": "1",
             "window_slot": "11",
-            "stack": "false",
-            "stack_h": "1",
-            "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "engrave_bevel": "0"
         },
         "small test holes": {
             "bump": "true",
@@ -303,13 +291,9 @@
             "window_round": "3",
             "window_skin": "1",
             "window_slot": "11",
-            "stack": "false",
-            "stack_h": "1",
-            "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "engrave_bevel": "0"
         },
-        "stack test": {
+        "cube test": {
             "bump": "true",
             "bump_arc": "3",
             "bump_aspect": "2",
@@ -380,11 +364,7 @@
             "window_round": "3",
             "window_skin": "1",
             "window_slot": "11",
-            "stack": "true",
-            "stack_h": "1",
-            "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "engrave_bevel": "0.3"
         }
     }
 }
