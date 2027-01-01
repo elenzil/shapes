@@ -73,10 +73,12 @@
             "window_skin": "1",
             "window_slot": "11",
             "stack": "false",
-            "stack_h": "1",
+            "stack_h": "1.4",
             "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "stack_pitch": "7",
+            "stack_gap": "0.5",
+            "engrave_bevel": "0",
+            "stack_clear": "0.4"
         },
         "short full": {
             "bump": "true",
@@ -150,10 +152,12 @@
             "window_skin": "1",
             "window_slot": "11",
             "stack": "false",
-            "stack_h": "1",
+            "stack_h": "1.4",
             "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "stack_pitch": "7",
+            "stack_gap": "0.5",
+            "engrave_bevel": "0",
+            "stack_clear": "0.4"
         },
         "small test": {
             "bump": "true",
@@ -227,10 +231,12 @@
             "window_skin": "1",
             "window_slot": "11",
             "stack": "false",
-            "stack_h": "1",
+            "stack_h": "1.4",
             "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "stack_pitch": "7",
+            "stack_gap": "0.5",
+            "engrave_bevel": "0",
+            "stack_clear": "0.4"
         },
         "small test holes": {
             "bump": "true",
@@ -304,10 +310,12 @@
             "window_skin": "1",
             "window_slot": "11",
             "stack": "false",
-            "stack_h": "1",
+            "stack_h": "1.4",
             "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "stack_pitch": "7",
+            "stack_gap": "0.5",
+            "engrave_bevel": "0",
+            "stack_clear": "0.4"
         },
         "stack test": {
             "bump": "true",
@@ -335,7 +343,7 @@
             "engrave_inset": "5",
             "engrave_size": "5",
             "engrave_text": "OXE 2026",
-            "floor_t": "2.0",
+            "floor_t": "2.2",
             "foot_h": "10",
             "gap": "10.0",
             "hole_edge": "4",
@@ -381,10 +389,12 @@
             "window_skin": "1",
             "window_slot": "11",
             "stack": "true",
-            "stack_h": "1",
+            "stack_h": "1.4",
             "stack_tip": "1.2",
-            "stack_pitch": "10",
-            "stack_gap": "0.3"
+            "stack_pitch": "7",
+            "stack_gap": "0.5",
+            "engrave_bevel": "0.3",
+            "stack_clear": "0.4"
         }
     }
 }

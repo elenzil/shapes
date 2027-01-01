@@ -215,14 +215,15 @@ values with -D instead.
   the hidden box bottom. Lid top: V grooves only (45 degree sides narrowing
   upward in print - no support, tiny bridged floor) - a ring near the edge
   plus stripes along the long side. Box bottom: matching ridges, stack_h
-  (1) tall, flat tips stack_tip (1.2) on the bed; the floor bridges the
-  cells between (~6.4 mm), cut up into the floor (floor_t 2 -> 1 under
+  (1.2) tall, flat tips stack_tip (1.2) on the bed; the floor bridges the
+  cells between (~4.6 mm), cut up into the floor (floor_t 2 -> 0.8 under
   cells; inside unchanged, H unchanged). Ring tip's outer edge = the box's
   bed outline, so the ring's outer side IS the foot's bottom bevel (needs
   foot_h > 0, stack_h <= r_edge). Stripes: evenly spaced, ~stack_pitch
-  (10); the ring gives the centring in both axes, stripes just hold up the
-  floor. Grooves = ridges grown clearance*sqrt(2) sideways (clearance square
-  to the slopes), stack_gap (0.3) shallower, so the box stands on its ridge
+  (8; 10 then 6 tried - see the print notes below; bridge = pitch - tip -
+  2*stack_h); the ring gives the centring in both axes, stripes just hold up the
+  floor. Grooves = ridges grown stack_clear*sqrt(2) sideways (stack_clear square
+  to the slopes), stack_gap (0.5) shallower, so the box stands on its ridge
   tips (smooth, bed-printed) and its bridged cells never touch the lid.
   Checked: stacked, tips meet groove floors with zero overlap volume.
   Why not a waffle / pegs: any raised feature on a bed face leaves the rest
@@ -230,6 +231,21 @@ values with -D instead.
   BOTH faces avoids bridging entirely - kept as the fallback idea if the
   user wants no bridging, at the cost of a fully textured lid top.
   User worried the lid top will look bad - judge from the test print.
+  First stack test print (2026-12-30, pitch 6, h 1, gap 0.3, clearance
+  0.2): fits, but seats only ~0.25 of 0.7 (brim printed inside the lid
+  grooves, came out fairly clean). Likely elephant's foot (ridge tips and
+  groove mouths are both first layer; on 45 degree sides width error = lift)
+  and/or sagging bridges touching the lands. User: 6 ridges (pitch 10,
+  counting both ring sides) bridged too wide, 9 (pitch 6) too narrow. Now:
+  stack_clear 0.4 (own parameter, was the joint's clearance 0.2), stack_gap
+  0.5, stack_h 1.2 (groove still 0.7 deep, floor 0.8 under cells), pitch 8
+  -> 7 ridges on the 50 box, bridges ~4.6. Suggest outer-brim-only.
+  Then (user: deeper engagement, pitch a bit narrower than 8): stack_h 1.4,
+  gap 0.5 -> groove 0.9 deep; needs floor_t 2.2 (floor_t - stack_h >= 0.8),
+  set in "stack test" only. Depth is capped by the land between the ring
+  groove and the lid's top bevel: that assert's margin went 0.5 -> 0.4
+  (land ~0.43 now). Pitch 7 -> 8 ridges on the 50 box, bridges ~3.
+  Print the lid with no brim (brim fills the grooves); brim ears on the box.
 - Engraving: engrave_text cut engrave_depth into the lid's INSIDE ceiling,
   bottom-right corner looking into the lid, engrave_inset from the inside
   walls, size 5 (moved off the box bottom 2026-12-07 - the textured plate
@@ -237,6 +253,14 @@ values with -D instead.
   down, ceiling face at z = floor_t, an up-facing top surface - ironing
   helps), so no mirroring. `part="inlay"` is aligned with the lid part; load
   lid + inlay together. F5 preview shows it in red.
+  engrave_bevel (2026-12-30, user: for leaving the inlay out): 45 degree
+  chamfer round the letters' top edge: minkowski of the text outline with
+  an upside-down cone ($fn 16), so the slope is a true plane (0.1 mm offset
+  steps were tried first - user disliked the stair-steps). engrave_solid()
+  is shared by engraving and inlay so the inlay still fits.
+  Prints fine (the recess widens upward in the upside-down lid). Rendered
+  0 / 0.3 / 0.45 at size 5 bold: 0.3 clean, 0.45 starts merging X/E.
+  Default 0 (off); "stack test" has 0.3 (user asked to print it).
 - Divider cards: (inner_w - divider_gap_w) x (inner_h - divider_gap_h) x
   divider_t (88 x 135 x 1.0 for resistor cards - 0.8 felt thin; taller than the box piece on
   purpose - they stand up under the lid like catalog tabs), corners r_in so

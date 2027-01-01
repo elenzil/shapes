@@ -83,14 +83,18 @@ foot_h = 10;  // 0.5
 // bridges the short cells between its ridges (hidden underneath).
 stack = false;
 // ridge height (cut up into the floor; also how far the grooves reach down, less stack_gap)
-stack_h = 1;          // 0.1
+stack_h = 1.4;        // 0.1
 // width of each ridge's flat tip (what the box stands on)
 stack_tip = 1.2;      // 0.1
 // stripe spacing, about (evened out across the box)
-stack_pitch = 10;     // 0.5
+stack_pitch = 7;      // 0.5
 // grooves are this much shallower than the ridges, so the box rests on its
-// ridge tips, not on its bridged cells
-stack_gap = 0.3;      // 0.05
+// ridge tips, not on its bridged cells (which sag a little)
+stack_gap = 0.5;      // 0.05
+// gap between ridge and groove, square to their 45 degree sides. Both are
+// first-layer features, so elephant's foot eats into it (0.2 seated only
+// ~0.25 of 0.7 on the first print)
+stack_clear = 0.4;    // 0.05
 
 /* [Lid window - a clear pane sealed into the lid top during a print pause] */
 // lid top gets a window: a pocket holds a clear pane, printed in (pause, drop it in, resume);
@@ -120,6 +124,10 @@ engrave_size  = 5;    // 0.1
 engrave_inset = 5;    // 0.1
 // how deep into the lid ceiling
 engrave_depth = 0.6;  // 0.05
+// 45 degree bevel round the top edge of the letters (the recess is this much
+// wider at the surface); 0 = sharp. Keep small: letters merge at the surface
+// if it's over about half the gap between them. The inlay matches.
+engrave_bevel = 0;    // 0.05
 engrave_font  = "Liberation Sans:style=Bold";
 
 /* [Divider cards - make_dividers.py packs the holes; part = divider previews a blank card] */
@@ -254,6 +262,7 @@ assert(inner_h >= 2*r_in, "Inside too short for this radius");
 assert(seam_h >= floor_t + r_in, "lid_h + overlap_h too tall for this box");
 assert(lid_h > floor_t + r_in + clearance, "Lid too short above the box's lip");
 assert(engrave_depth < floor_t, "Engraving would cut through the lid ceiling");
+assert(engrave_bevel >= 0 && engrave_bevel <= engrave_depth, "engrave_bevel must be between 0 and engrave_depth");
 assert(!window || engrave_text == "" ||
        (long_x ? inner_w : inner_l)/2 - engrave_inset - engrave_size - 1 > win_pocket[long_x ? 1 : 0]/2,
        "Window pane runs under the signature; use a narrower pane or move the engraving");
@@ -270,10 +279,11 @@ assert(!stack || foot_h > 0, "Stacking needs the foot (foot_h > 0): the ring gro
 assert(!stack || !window, "Stacking grooves and the lid window don't mix; turn one off");
 assert(!stack || (stack_h > 0 && stack_h <= r_edge), "stack_h must be > 0 and <= r_edge (the ring's outer side is the bottom bevel)");
 assert(!stack || floor_t - stack_h >= 0.8, "Stacking ridges leave the box floor too thin; lower stack_h or raise floor_t");
+assert(!stack || stack_clear >= 0, "stack_clear must be >= 0");
 assert(!stack || (stack_gap > 0 && stack_gap < stack_h - 0.3), "stack_gap must be between 0 and stack_h - 0.3");
 assert(!stack || floor_t - (stack_h - stack_gap) - engrave_depth >= 0.5,
        "Stacking grooves come too close to the signature engraving; lower stack_h or engrave_depth");
-assert(!stack || stack_d0 + stack_h - stack_gap + clearance*sqrt(2) <= wall - r_edge - 0.5,
+assert(!stack || stack_d0 + stack_h - stack_gap + stack_clear*sqrt(2) <= wall - r_edge - 0.4,
        "Ring groove runs into the lid's top bevel");
 assert(shoulder_land > clearance && shoulder_land < lip_t + clearance - 0.5,
        "shoulder_land must be between clearance and lip_t + clearance - 0.5");
@@ -502,22 +512,30 @@ module engrave_2d() {
              halign = "right", valign = "bottom");
 }
 
+// The text cavity, from z = lid_top_t - engrave_depth up to lid_top_t + up:
+// straight sides, plus the bevel round the top - a true 45 degree slope,
+// swept by an upside-down cone (minkowski) along the letter outlines.
+module engrave_solid(up) {
+    translate([0, 0, lid_top_t - engrave_depth])
+        linear_extrude(engrave_depth + up) engrave_2d();
+    if (engrave_bevel > 0)
+        minkowski() {
+            translate([0, 0, lid_top_t - engrave_bevel])
+                linear_extrude(e) engrave_2d();
+            cylinder(h = engrave_bevel + up, r1 = 0, r2 = engrave_bevel + up, $fn = 16);
+        }
+}
+
 // Text cut down into the inside ceiling (print coordinates; the ceiling's
 // inner face is at z = lid_top_t)
 module engraving() {
-    if (engrave_text != "")
-        translate([0, 0, lid_top_t - engrave_depth])
-            linear_extrude(engrave_depth + e)
-                engrave_2d();
+    if (engrave_text != "") engrave_solid(e);
 }
 
 // Positive filler for the engraving: exactly fills the text cavity
 // (z = lid_top_t - engrave_depth to lid_top_t), for a second filament.
 module inlay() {
-    if (engrave_text != "")
-        translate([0, 0, lid_top_t - engrave_depth])
-            linear_extrude(engrave_depth)
-                engrave_2d();
+    if (engrave_text != "") engrave_solid(0);
 }
 
 
@@ -538,7 +556,7 @@ module box() {
 }
 
 // Stacking ridges (box bottom, tip on the bed at z = 0, 45 degree sides up to
-// z = top), grown sideways by g. g = clearance*sqrt(2) (clearance square to
+// z = top), grown sideways by g. g = stack_clear*sqrt(2) (clearance square to
 // the slopes), lowered into the lid top, makes the lid's grooves. With
 // outer = false the ring has no outside slope (the box's bottom bevel is it).
 module stack_outline(d) { offset(r = d) cavity_outline(0); }
@@ -625,7 +643,7 @@ module lid() {
         if (bump) bumps(clearance);   // matching dimples, grown by clearance
         if (stack)                    // grooves for the ridges of a box stacked on top
             translate([0, 0, H + stack_gap - stack_h])
-                stack_ridges(clearance*sqrt(2), stack_h + overcut);
+                stack_ridges(stack_clear*sqrt(2), stack_h + overcut);
     }
 }
 
